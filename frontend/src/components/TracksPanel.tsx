@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { type RefObject, useRef, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 import type VectorSource from "ol/source/Vector";
 import { type Trip, type Vessel, formatRelativeTime } from "../Map";
@@ -10,6 +10,7 @@ import { trackUsage } from "../usage";
 import DateRangePicker from "./DateRangePicker";
 import CollapsibleHeader from "./CollapsibleHeader";
 import SizeOpacityPanel from "./SizeOpacityPanel";
+import { useDragResize } from "../useDragResize";
 
 // The Tracks side-panel's content (everything inside <SidePanel>, which
 // Map.tsx still renders directly since its open/width/registerTarget props
@@ -91,6 +92,19 @@ function TracksPanel({
   vesselOpacity: number;
   setVesselOpacity: (v: number) => void;
 }) {
+  // The trip list takes room from the vessel list on short screens, so it
+  // can be dragged smaller (or bigger). It's a max height: a short list
+  // stays short. Kept here so it stays the same from ship to ship.
+  const [tripListHeight, setTripListHeight] = useState(176);
+  const tripListElRef = useRef<HTMLDivElement>(null);
+  const onTripListResizeMouseDown = useDragResize({
+    axis: "y",
+    min: 24,
+    max: Infinity,
+    getStart: () => tripListElRef.current?.offsetHeight ?? tripListHeight,
+    onChange: setTripListHeight,
+  });
+
   return (
     <>
       <div ref={registerTarget("vesselSearch")} className="px-5 pt-8 shrink-0">
@@ -243,6 +257,9 @@ function TracksPanel({
               trips={trips}
               selectedTrip={selectedTrip}
               onSelectTrip={onSelectTrip}
+              listHeight={tripListHeight}
+              listElRef={tripListElRef}
+              onResizeMouseDown={onTripListResizeMouseDown}
             />
           )}
           {selected && hasNoSignal && (
@@ -292,11 +309,17 @@ function TripList({
   trips,
   selectedTrip,
   onSelectTrip,
+  listHeight,
+  listElRef,
+  onResizeMouseDown,
 }: {
   vesselName: string;
   trips: Trip[];
   selectedTrip: number | null;
   onSelectTrip: (index: number | null) => void;
+  listHeight: number;
+  listElRef: RefObject<HTMLDivElement | null>;
+  onResizeMouseDown: (e: React.MouseEvent) => void;
 }) {
   // Harbour rows (the ship sat at its berth) are greyed, but stay clickable.
   const row = (sel: boolean, harbour = false) =>
@@ -312,7 +335,7 @@ function TripList({
       <div className="text-[11px] text-slate-400 dark:text-slate-500 mb-0.5 truncate">
         Trips of {vesselName.trim()} (UTC)
       </div>
-      <div className="max-h-44 overflow-y-auto">
+      <div ref={listElRef} style={{ maxHeight: listHeight }} className="overflow-y-auto">
         <button className={row(selectedTrip === null)} onClick={() => onSelectTrip(null)}>
           <span className="flex-1">All trips</span>
           <span className={muted(selectedTrip === null)}>{realTrips} {realTrips === 1 ? "trip" : "trips"}</span>
@@ -325,6 +348,10 @@ function TripList({
           </button>
         ))}
       </div>
+      <div
+        onMouseDown={onResizeMouseDown}
+        className="h-1.5 -my-0.5 rounded-full cursor-row-resize hover:bg-[#98c1d9]/40 active:bg-[#98c1d9]/60"
+      />
     </div>
   );
 }
