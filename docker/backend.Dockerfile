@@ -15,6 +15,7 @@ COPY analysis/plots.py analysis/plots.py
 COPY analysis/noise.py analysis/noise.py
 COPY analysis/noise_impact.py analysis/noise_impact.py
 COPY analysis/bathymetry.py analysis/bathymetry.py
+COPY analysis/sound_model.py analysis/sound_model.py
 COPY frontend/src/data/colors.json frontend/src/data/colors.json
 
 EXPOSE 8000

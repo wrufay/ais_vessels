@@ -47,7 +47,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "analysis"))
 from plots import plot_vessel_types, plot_speed_overall, plot_vessel_density, render_vessel_density_overlay, ORDERED_TYPES, classify_ship_type  # noqa: E402 # type: ignore
 from noise import render_noise_overlay, noise_range, NOISE_DATA_DIR, combo_dirname, parse_combo_dirname  # noqa: E402 # type: ignore
 from bathymetry import depth_at, tile_path as bathy_tile_path  # noqa: E402 # type: ignore
-from noise_impact import list_sites as list_noise_impact_sites, list_options as list_noise_impact_options, list_parameter_info as list_noise_impact_info, compute_impact as compute_noise_impact, export_impact as export_noise_impact  # noqa: E402 # type: ignore
+from noise_impact import list_options as list_noise_impact_options, list_parameter_info as list_noise_impact_info, compute_impact as compute_noise_impact, export_impact as export_noise_impact, weighting_reductions  # noqa: E402 # type: ignore
+from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run  # noqa: E402 # type: ignore
 
 # reads DATABASE_URL from environment (REQUIRED)
 DATABASE_URL: str = os.environ["DATABASE_URL"]
@@ -618,11 +619,54 @@ def get_bathy_tile(z: int, x: int, y: int):
 
 @app.get("/api/noise-impact/sites")
 def get_noise_impact_sites():
-    """Precomputed pile-driving noise-impact sites. Each is a transmission
-    -loss model already run offline for a fixed source location/depth/
-    frequency/date. Currently, no arbitrary-location mode (see
-    analysis/noise_impact.py)."""
-    return list_noise_impact_sites()
+    """The Scenario tab's ready-made sites and the limits for location,
+    date, source depth and frequency (see analysis/sound_model.py)."""
+    return list_scenario_options()
+
+
+class NoiseImpactScenario(BaseModel):
+    # Where and when the pile is driven; checked in analysis/sound_model.py's
+    # normalize, which holds the limits. name: a ready-made site's name, or
+    # None for any other point (only a label).
+    name: str | None = None
+    lat: float
+    lon: float
+    date: str
+    src_depth: float
+    src_freq: float
+
+
+def _scenario_errors(fn, *args):
+    try:
+        return fn(*args)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+# whether the sound model has been run for these settings (ready), is running, waiting or failed.
+# used by useNoiseImpact.ts for the Scenario tab's status line, and to follow a run after Run.
+@app.get("/api/noise-impact/model-run")
+def get_noise_impact_model_run(
+    lat: float, lon: float, date: str, src_depth: float, src_freq: float,
+):
+    return _scenario_errors(sound_model_run_status, dict(
+        lat=lat, lon=lon, date=date, src_depth=src_depth, src_freq=src_freq))
+
+
+# starts a sound model run for these settings (a job for pipeline/sound_model_runner.py).
+# used by useNoiseImpact.ts's handleRun when the settings have no finished run yet.
+@app.post("/api/noise-impact/model-run")
+def post_noise_impact_model_run(req: NoiseImpactScenario):
+    return _scenario_errors(request_sound_model_run, req.model_dump())
+
+
+# dB each hearing group's weighting curve takes off the noise at this frequency.
+# used by the Species tab's custom thresholds to show what a weighting does.
+@app.get("/api/noise-impact/weightings")
+def get_noise_impact_weightings(freq: float = Query(..., gt=0)):
+    return weighting_reductions(freq)
 
 
 @app.get("/api/noise-impact/options")
@@ -666,7 +710,7 @@ class NoiseImpactSourceFormula(BaseModel):
 
 
 class NoiseImpactRequest(BaseModel):
-    site: str
+    scenario: NoiseImpactScenario
     hearing_groups: list[str]
     impact_types: list[str]
     metrics: list[str]
@@ -695,13 +739,13 @@ class NoiseImpactRequest(BaseModel):
     sel_strike_formula: NoiseImpactSourceFormula | None = None
 
 
-# returns impact zones after running the pile-driving noise-impact model for one site.
+# returns impact zones after running the pile-driving noise-impact model for one scenario.
 # used by useNoiseImpact.ts when you run the impact calculation with user-inputted parameter values.
 @app.post("/api/noise-impact/compute")
 def post_noise_impact_compute(req: NoiseImpactRequest):
     try:
         return compute_noise_impact(
-            site=req.site,
+            scenario=req.scenario.model_dump(),
             hearing_groups=req.hearing_groups,
             impact_types=req.impact_types,
             metrics=req.metrics,
@@ -734,7 +778,7 @@ class NoiseImpactExportRequest(NoiseImpactRequest):
 def post_noise_impact_export(req: NoiseImpactExportRequest):
     try:
         filename, data = export_noise_impact(
-            site=req.site,
+            scenario=req.scenario.model_dump(),
             hearing_groups=req.hearing_groups,
             impact_types=req.impact_types,
             metrics=req.metrics,

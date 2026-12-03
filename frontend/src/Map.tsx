@@ -176,6 +176,9 @@ function ShipMap() {
   const heatMapLayerRef = useRef<ImageLayer<ImageStatic> | null>(null);
   const noiseImpactSourceRef = useRef(new VectorSource());
   const noiseImpactLayerRef = useRef<VectorLayer | null>(null);
+  // The Scenario tab's chosen pile location, shown while the parameter
+  // panel is open (a ring, so the result's source star can sit inside it).
+  const scenarioPointSourceRef = useRef(new VectorSource());
   interface Popup {
     x: number;
     y: number;
@@ -299,8 +302,17 @@ function ShipMap() {
     showImpactsPanel, setShowImpactsPanel,
     showParamsPanel, setShowParamsPanel,
     showNoiseImpact, setShowNoiseImpact,
-    sites: noiseImpactSites, options: noiseImpactOptions, info: noiseImpactInfo,
+    sites: noiseImpactSites, scenarioOptions: noiseImpactScenarioOptions,
+    options: noiseImpactOptions, info: noiseImpactInfo,
     site: noiseImpactSite, setSite: setNoiseImpactSite,
+    setSrcLat: setNoiseImpactSrcLat, setSrcLon: setNoiseImpactSrcLon,
+    setNoiseDate: setNoiseImpactDate,
+    setSrcDepth: setNoiseImpactSrcDepth, setSrcFreq: setNoiseImpactSrcFreq,
+    scenario: noiseImpactScenario, scenarioInvalid: noiseImpactScenarioInvalid,
+    pickingPoint: noiseImpactPickingPoint, setPickingPoint: setNoiseImpactPickingPoint,
+    pickingPointRef: noiseImpactPickingPointRef, pickPoint: pickNoiseImpactPoint,
+    modelRun: noiseImpactModelRun, seafloorM: noiseImpactSeafloorM,
+    customWeightings: noiseImpactCustomWeightings, runProgress: noiseImpactRunProgress,
     pairs: noiseImpactPairs, setPairs: setNoiseImpactPairs,
     customThresholds: noiseImpactCustomThresholds, setCustomThresholds: setNoiseImpactCustomThresholds,
     metrics: noiseImpactMetrics, toggleMetric: toggleNoiseImpactMetric,
@@ -679,6 +691,16 @@ function ShipMap() {
     }
   }, [noiseImpactResult, noiseImpactVisibleZoneKeys, noiseImpactVisibleWithoutKeys, noiseImpactResultSite]);
 
+  // The chosen pile location, while the parameter panel is open.
+  useEffect(() => {
+    const src = scenarioPointSourceRef.current;
+    src.clear();
+    if (!showParamsPanel || noiseImpactScenarioInvalid) return;
+    src.addFeature(
+      new Feature({ geometry: new Point(fromLonLat([noiseImpactScenario.lon, noiseImpactScenario.lat])) })
+    );
+  }, [showParamsPanel, noiseImpactScenarioInvalid, noiseImpactScenario.lat, noiseImpactScenario.lon]);
+
   // "Impact mode": while the Impacts panel is open, show its zone layer's
   // polygons (they stay populated in the source underneath, see above --
   // this just toggles the layer, so nothing needs recomputing on reopen).
@@ -1001,6 +1023,16 @@ function ShipMap() {
           noiseImpactLayerRef.current = layer;
           return layer;
         })(),
+        new VectorLayer({
+          source: scenarioPointSourceRef.current,
+          style: new Style({
+            image: new CircleStyle({
+              radius: 9,
+              stroke: new Stroke({ color: "#3d5a80", width: 2.5 }),
+              fill: new Fill({ color: "rgba(255,255,255,0.35)" }),
+            }),
+          }),
+        }),
       ],
       view: new View({
         center: fromLonLat([-63.5, 44.5]),
@@ -1011,6 +1043,14 @@ function ShipMap() {
     map.on("click", (e) => {
       if (measuringRef.current) {
         handleMeasureClick(e.coordinate);
+        return;
+      }
+
+      // "Pick on map" in the noise-impact Scenario tab: this click sets
+      // the pile location, and does nothing else.
+      if (noiseImpactPickingPointRef.current) {
+        const [lon, lat] = toLonLat(e.coordinate);
+        pickNoiseImpactPoint(lat, lon);
         return;
       }
 
@@ -1879,7 +1919,6 @@ function ShipMap() {
           visibleWithoutKeys={noiseImpactVisibleWithoutKeys}
           onToggleWithout={toggleNoiseImpactWithoutVisibility}
           siteName={noiseImpactResultSite}
-          siteMeta={noiseImpactSites[noiseImpactResultSite]}
           undefinedCombos={noiseImpactUndefinedCombos}
           starSize={starSize}
           setStarSize={setStarSize}
@@ -1957,10 +1996,23 @@ function ShipMap() {
       >
         <NoiseImpactParamsPanel
           sites={noiseImpactSites}
+          scenarioOptions={noiseImpactScenarioOptions}
           options={noiseImpactOptions}
           info={noiseImpactInfo}
           site={noiseImpactSite}
           setSite={setNoiseImpactSite}
+          scenario={noiseImpactScenario}
+          setSrcLat={setNoiseImpactSrcLat}
+          setSrcLon={setNoiseImpactSrcLon}
+          setNoiseDate={setNoiseImpactDate}
+          setSrcDepth={setNoiseImpactSrcDepth}
+          setSrcFreq={setNoiseImpactSrcFreq}
+          pickingPoint={noiseImpactPickingPoint}
+          setPickingPoint={setNoiseImpactPickingPoint}
+          seafloorM={noiseImpactSeafloorM}
+          modelRun={noiseImpactModelRun}
+          customWeightings={noiseImpactCustomWeightings}
+          runProgress={noiseImpactRunProgress}
           pairs={noiseImpactPairs}
           setPairs={setNoiseImpactPairs}
           customThresholds={noiseImpactCustomThresholds}

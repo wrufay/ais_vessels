@@ -22,6 +22,20 @@ for the shared docstring convention and resumability pattern these follow.
   seabed depth files in `/home/shared/bathymetry`, to fill the zoom levels
   Esri's Ocean basemap doesn't have offshore. Output goes to `bathy_tiles/`
   (gitignored).
+- **`sound_model_runner.py`** — runs the sound propagation model
+  (`/tank/projects/csrf/soundpropagation_app/codes/run_model.py`) for the
+  app's noise-impact Scenario tab, one job at a time, under a memory cap.
+  The backend queues jobs in `/home/shared/soundModelRuns/queue/`; full
+  runs go to `/tank/projects/csrf/soundpropagation_app/app_runs/`, and the
+  results the app reads are copied to `/home/shared/soundModelRuns/`
+  (snap docker can't see `/tank`). Must keep running for new runs to
+  happen, e.g. in tmux. One-time setup, then start:
+  ```
+  mkdir -p /home/shared/soundModelRuns/queue /tank/projects/csrf/soundpropagation_app/app_runs
+  tmux new -d -s soundmodel 'cd <repo> && python3 pipeline/sound_model_runner.py 2>&1 | tee -a /home/shared/soundModelRuns/runner.log'
+  ```
+  The backend container needs `/home/shared/soundModelRuns` mounted
+  read-write at the same path (see `docker-compose.yml`).
 
 ## Output
 

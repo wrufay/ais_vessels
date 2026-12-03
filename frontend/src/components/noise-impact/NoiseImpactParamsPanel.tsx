@@ -9,8 +9,10 @@ import {
   thresholdsToCsv,
 } from "../../utils/customThresholdCsv";
 import {
+  CUSTOM_SITE,
   DEFAULT_DEPTH_MAX,
   DEFAULT_DEPTH_MIN,
+  scenarioProblems,
   mitigationReductions,
   pairKey,
   levelFromFormula,
@@ -18,6 +20,9 @@ import {
   runnablePairs,
 } from "../../useNoiseImpact";
 import type {
+  NoiseImpactModelRun,
+  NoiseImpactScenario,
+  NoiseImpactScenarioOptions,
   NoiseImpactSite,
   NoiseImpactOptions,
   NoiseImpactInfo,
@@ -558,8 +563,7 @@ function SectionToggle({
 function CustomThresholds({
   metricOptions,
   weightings,
-  site,
-  siteFreqHz,
+  freqHz,
   customThresholds,
   setCustomThresholds,
   open,
@@ -567,9 +571,8 @@ function CustomThresholds({
 }: {
   metricOptions: string[];
   weightings: NoiseImpactCustomWeighting[];
-  // The picked site, for the weighting hint's dB.
-  site: string;
-  siteFreqHz: number | undefined;
+  // The picked frequency, for the weighting hint (reduction_db is at it).
+  freqHz: number;
   customThresholds: NoiseImpactCustomThreshold[];
   setCustomThresholds: (v: NoiseImpactCustomThreshold[]) => void;
   // Folded by default -- an optional extra most runs don't need. Added
@@ -600,7 +603,7 @@ function CustomThresholds({
     metric || (metricOptions.includes("SEL_cum") ? "SEL_cum" : metricOptions[0] ?? "");
   const canWeight = chosenMetric === CUSTOM_WEIGHTED_METRIC;
   const chosenWeighting = canWeight ? weighting : "";
-  const weightingDb = weightings.find((w) => w.hearing_group === chosenWeighting)?.reduction_db[site];
+  const weightingDb = weightings.find((w) => w.hearing_group === chosenWeighting)?.reduction_db ?? undefined;
 
   function startEditing(t: NoiseImpactCustomThreshold) {
     setEditing(t);
@@ -855,7 +858,7 @@ function CustomThresholds({
               )}
               {weightingDb !== undefined && (
                 <span className="text-[11px] text-[#7c8ca2]">
-                  Lowers the noise by {weightingDb.toFixed(1)} dB at {siteFreqHz} Hz.
+                  Lowers the noise by {weightingDb.toFixed(1)} dB at {freqHz} Hz.
                 </span>
               )}
             </label>
@@ -1327,6 +1330,170 @@ function NumberField({
   );
 }
 
+// The Scenario tab's line on the sound model run for the current inputs.
+function ModelRunStatus({ run }: { run: NoiseImpactModelRun | null }) {
+  if (!run) return null;
+  const box = "text-[11px] leading-relaxed rounded-md px-2 py-1.5 border";
+  const green = `${box} text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900`;
+  const red = `${box} text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900`;
+  const grey = `${box} text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700`;
+  if (run.state === "ready") return <div className={green}>Sound model ready for these settings.</div>;
+  if (run.state === "running") return <div className={grey}>Sound model running for these settings.</div>;
+  if (run.state === "queued") return <div className={grey}>Sound model run waiting to start.</div>;
+  if (run.state === "failed")
+    return (
+      <div className={red}>
+        Model run failed: {run.error}
+        {run.runner_ok && <> Run tries again.</>}
+      </div>
+    );
+  if (!run.runner_ok) return <div className={red}>Model runner is off. New runs can't start.</div>;
+  return <div className={warningBarClass}>New model run needed: about 1–5 min.</div>;
+}
+
+// Small red note under a Scenario field.
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <span className="text-[11px] text-red-600 dark:text-red-400 -mt-2">{message}</span>;
+}
+
+// The Scenario tab: where and when the pile is driven. Each combination
+// needs a sound model run (see useNoiseImpact's ensureModelRun); the
+// status line says whether one is ready.
+function ScenarioTab({
+  sites,
+  scenarioOptions,
+  site,
+  setSite,
+  scenario,
+  setSrcLat,
+  setSrcLon,
+  setNoiseDate,
+  setSrcDepth,
+  setSrcFreq,
+  pickingPoint,
+  setPickingPoint,
+  seafloorM,
+  modelRun,
+}: {
+  sites: Record<string, NoiseImpactSite>;
+  scenarioOptions: NoiseImpactScenarioOptions | null;
+  site: string;
+  setSite: (v: string) => void;
+  scenario: NoiseImpactScenario;
+  setSrcLat: (v: number) => void;
+  setSrcLon: (v: number) => void;
+  setNoiseDate: (v: string) => void;
+  setSrcDepth: (v: number) => void;
+  setSrcFreq: (v: number) => void;
+  pickingPoint: boolean;
+  setPickingPoint: (v: boolean) => void;
+  seafloorM: number | null | undefined;
+  modelRun: NoiseImpactModelRun | null;
+}) {
+  const problems = scenarioProblems(scenario, scenarioOptions);
+  const deeperThanSeafloor =
+    !problems.depth && typeof seafloorM === "number" && seafloorM > 0 && scenario.src_depth >= seafloorM;
+  const [f0, f1] = scenarioOptions?.freq_range_hz ?? [];
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[11px] text-[#7c8ca2] leading-relaxed">
+        Choose where and when the pile is driven.
+      </p>
+
+      <div className={sectionTitleClass}>Location</div>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-slate-500 dark:text-slate-400">Site</span>
+        <select
+          value={site}
+          onChange={(e) => setSite(e.target.value)}
+          className={`${inputClass} cursor-pointer`}
+        >
+          {Object.keys(sites).length === 0 && <option value="">Loading…</option>}
+          {Object.keys(sites).map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+          <option value={CUSTOM_SITE}>{CUSTOM_SITE}</option>
+        </select>
+      </label>
+      <div className="flex gap-2">
+        <div className="flex-1 min-w-0">
+          <NumberField label="Latitude" value={scenario.lat} onChange={setSrcLat} step={0.0001} />
+        </div>
+        <div className="flex-1 min-w-0">
+          <NumberField label="Longitude" value={scenario.lon} onChange={setSrcLon} step={0.0001} />
+        </div>
+      </div>
+      <FieldError message={problems.location} />
+      <div className="flex items-center justify-between gap-2 -mt-1">
+        <span className="text-[11px] text-[#7c8ca2]">
+          {seafloorM === undefined
+            ? "Seafloor: …"
+            : seafloorM === null || seafloorM <= 0
+              ? "Seafloor: no data here"
+              : `Seafloor: ${seafloorM} m`}
+        </span>
+        <button
+          type="button"
+          onClick={() => setPickingPoint(!pickingPoint)}
+          className={
+            pickingPoint
+              ? "px-2 py-0.5 rounded-full border border-[#3d5a80] bg-[#3d5a80] text-white text-[10px] transition active:scale-95"
+              : pillButtonClass
+          }
+        >
+          {pickingPoint ? "Click the map…" : "Pick on map"}
+        </button>
+      </div>
+
+      <div className={`${sectionTitleClass} mt-1`}>Date</div>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-slate-500 dark:text-slate-400">Day of pile driving</span>
+        <input
+          type="date"
+          value={scenario.date}
+          min={scenarioOptions?.date_range[0]}
+          max={scenarioOptions?.date_range[1]}
+          onChange={(e) => setNoiseDate(e.target.value)}
+          className={inputClass}
+        />
+      </label>
+      {problems.date ? (
+        <FieldError message={problems.date} />
+      ) : (
+        <span className="text-[11px] text-[#7c8ca2] -mt-2">Ocean data: January 2022 only.</span>
+      )}
+
+      <div className={`${sectionTitleClass} mt-1`}>Sound source</div>
+      <div className="flex gap-2">
+        <div className="flex-1 min-w-0">
+          <NumberField label="Depth (m)" value={scenario.src_depth} onChange={setSrcDepth} />
+        </div>
+        <div className="flex-1 min-w-0">
+          <NumberField label="Frequency (Hz)" value={scenario.src_freq} onChange={setSrcFreq} step={10} />
+        </div>
+      </div>
+      {problems.depth || problems.freq ? (
+        <>
+          <FieldError message={problems.depth} />
+          <FieldError message={problems.freq} />
+        </>
+      ) : deeperThanSeafloor ? (
+        <div className={`${warningBarClass} -mt-1`}>Source is at or below the seafloor here.</div>
+      ) : (
+        <span className="text-[11px] text-[#7c8ca2] -mt-2">
+          {typeof seafloorM === "number" && seafloorM > 0 ? `Depth up to ${seafloorM} m · ` : ""}
+          {f0 !== undefined ? `${f0}–${f1} Hz` : ""}
+        </span>
+      )}
+
+      <ModelRunStatus run={modelRun} />
+    </div>
+  );
+}
+
 type Tab = "scenario" | "source" | "species";
 const TABS: { id: Tab; label: string }[] = [
   { id: "scenario", label: "Scenario" },
@@ -1347,10 +1514,23 @@ const TABS: { id: Tab; label: string }[] = [
 // right.
 function NoiseImpactParamsPanel({
   sites,
+  scenarioOptions,
   options,
   info,
   site,
   setSite,
+  scenario,
+  setSrcLat,
+  setSrcLon,
+  setNoiseDate,
+  setSrcDepth,
+  setSrcFreq,
+  pickingPoint,
+  setPickingPoint,
+  seafloorM,
+  modelRun,
+  customWeightings,
+  runProgress,
   pairs,
   setPairs,
   customThresholds,
@@ -1400,10 +1580,25 @@ function NoiseImpactParamsPanel({
   onClose,
 }: {
   sites: Record<string, NoiseImpactSite>;
+  scenarioOptions: NoiseImpactScenarioOptions | null;
   options: NoiseImpactOptions;
   info: NoiseImpactInfo;
   site: string;
   setSite: (v: string) => void;
+  scenario: NoiseImpactScenario;
+  setSrcLat: (v: number) => void;
+  setSrcLon: (v: number) => void;
+  setNoiseDate: (v: string) => void;
+  setSrcDepth: (v: number) => void;
+  setSrcFreq: (v: number) => void;
+  pickingPoint: boolean;
+  setPickingPoint: (v: boolean) => void;
+  seafloorM: number | null | undefined;
+  modelRun: NoiseImpactModelRun | null;
+  // The custom thresholds' weightings, with their dB at the picked frequency.
+  customWeightings: NoiseImpactCustomWeighting[];
+  // While Run waits for a model run: what it's doing.
+  runProgress: string | null;
   pairs: string[];
   setPairs: (v: string[]) => void;
   customThresholds: NoiseImpactCustomThreshold[];
@@ -1454,7 +1649,6 @@ function NoiseImpactParamsPanel({
   onReset: () => void;
   onClose: () => void;
 }) {
-  const siteMeta = sites[site];
   const [tab, setTab] = useState<Tab>("scenario");
   // Metrics only has two options (SPL_peak, SEL_cum) and SPL_peak covers
   // the normal case -- collapsed by default so it reads as an advanced/
@@ -1472,7 +1666,8 @@ function NoiseImpactParamsPanel({
   // fire before all of these are actually set. Tracked as individual flags
   // so each field/tab can show its own inline dot that updates live, in
   // addition to (not instead of) the summary line at the bottom.
-  const siteInvalid = !site;
+  const siteInvalid =
+    !scenarioOptions || Object.keys(scenarioProblems(scenario, scenarioOptions)).length > 0;
   // A custom threshold is enough on its own -- it has its own metric.
   const hasCustom = customThresholds.length > 0;
   const metricsInvalid = metrics.length === 0 && !hasCustom;
@@ -1525,7 +1720,7 @@ function NoiseImpactParamsPanel({
   const canRun = !siteInvalid && !pileInvalid && !speciesInvalid;
 
   const missing: string[] = [];
-  if (siteInvalid) missing.push("a site");
+  if (siteInvalid) missing.push("valid scenario values");
   if (pairsInvalid) missing.push("a threshold");
   if (metricsInvalid) missing.push("a metric");
   if (depthError) missing.push("a valid depth range");
@@ -1567,41 +1762,22 @@ function NoiseImpactParamsPanel({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
         {tab === "scenario" && (
-          <div className="flex flex-col gap-3">
-            <p className="text-[11px] text-[#7c8ca2] leading-relaxed">
-              Select the site.
-            </p>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Site
-              </span>
-              <select
-                value={site}
-                onChange={(e) => setSite(e.target.value)}
-                className={`${inputClass} cursor-pointer`}
-              >
-                {Object.keys(sites).length === 0 && (
-                  <option value="">Loading…</option>
-                )}
-                {Object.keys(sites).map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {siteMeta && (
-              <div className="text-xs text-[#7c8ca2] leading-relaxed">
-                Source: {siteMeta.src_lat.toFixed(3)},{" "}
-                {siteMeta.src_lon.toFixed(3)}
-                <br />
-                {siteMeta.src_depth}m depth · {siteMeta.src_freq}Hz ·{" "}
-                {siteMeta.noise_date}
-                <br />
-                Precomputed transmission-loss model.
-              </div>
-            )}
-          </div>
+          <ScenarioTab
+            sites={sites}
+            scenarioOptions={scenarioOptions}
+            site={site}
+            setSite={setSite}
+            scenario={scenario}
+            setSrcLat={setSrcLat}
+            setSrcLon={setSrcLon}
+            setNoiseDate={setNoiseDate}
+            setSrcDepth={setSrcDepth}
+            setSrcFreq={setSrcFreq}
+            pickingPoint={pickingPoint}
+            setPickingPoint={setPickingPoint}
+            seafloorM={seafloorM}
+            modelRun={modelRun}
+          />
         )}
 
         {tab === "source" && (
@@ -1787,9 +1963,8 @@ function NoiseImpactParamsPanel({
             <div className="mt-1 pt-2 border-t border-slate-100 dark:border-slate-800">
               <CustomThresholds
                 metricOptions={options.metrics}
-                weightings={options.custom_weightings}
-                site={site}
-                siteFreqHz={siteMeta?.src_freq}
+                weightings={customWeightings}
+                freqHz={scenario.src_freq}
                 customThresholds={customThresholds}
                 setCustomThresholds={setCustomThresholds}
                 open={customOpen}
@@ -1807,6 +1982,9 @@ function NoiseImpactParamsPanel({
       )}
 
       <div className="flex flex-col gap-2 px-5 py-4 border-t border-slate-100 dark:border-slate-800 shrink-0">
+        {runProgress && (
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">{runProgress}</span>
+        )}
         {!canRun && !running && (
           <span className="flex items-center gap-1.5 text-[11px] text-red-600 dark:text-red-400">
             <MissingIcon />

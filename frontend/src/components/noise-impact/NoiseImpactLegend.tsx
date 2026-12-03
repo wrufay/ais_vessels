@@ -1,4 +1,4 @@
-import { type NoiseImpactResult, type NoiseImpactSite } from "../../useNoiseImpact";
+import { type NoiseImpactResult } from "../../useNoiseImpact";
 import { WEA_EDGE_COLOR } from "../../utils/noiseImpactStyles";
 import { regionColor } from "../../utils/mapStyles";
 
@@ -41,11 +41,10 @@ export function LineSwatch({ color, dash, width = 2, edge }: { color: string; da
 function NoiseImpactLegend({
   result,
   siteName,
-  siteMeta,
 }: {
   result: NoiseImpactResult | null;
+  // "" for a custom point.
   siteName: string;
-  siteMeta: NoiseImpactSite | undefined;
 }) {
   if (!result) return null;
 
@@ -55,10 +54,10 @@ function NoiseImpactLegend({
         <span className="text-[#3d5a80] dark:text-[#98c1d9] shrink-0" aria-hidden="true">★</span>
         <span>
           <span className="block text-slate-700 dark:text-slate-200">
-            {siteName} source{siteMeta ? ` (${siteMeta.src_freq} Hz, ${siteMeta.src_depth} m depth)` : ""}
+            {siteName || "Custom point"} source ({result.scenario.src_freq} Hz, {result.scenario.src_depth} m depth)
           </span>
           <span className="block text-slate-500 dark:text-slate-400">
-            {result.source.lat.toFixed(3)}, {result.source.lon.toFixed(3)}
+            {result.source.lat.toFixed(3)}, {result.source.lon.toFixed(3)} · {result.scenario.date}
           </span>
         </span>
       </div>

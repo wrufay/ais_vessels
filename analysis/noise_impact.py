@@ -1,10 +1,11 @@
 """Compute regulatory noise-impact zones via ns_pile_driving_noise_mapping
 (wrapped since it returns numpy/xarray/DataFrame, not HTTP-servable).
 
-Site is fixed per SITES entry, no arbitrary-point mode. Requires the real
-package (a gitignored clone of Wilfried's repo at <repo>/noise_impact_code,
-or wherever NOISE_IMPACT_CODE_DIR points) + CSnap data at /home/shared --
-no fallback if either is missing.
+The pile's location, date, source depth and frequency (the "scenario")
+are picked by the user; each needs a sound propagation model run, found
+or requested through analysis/sound_model.py. Requires the real package
+(a gitignored clone of Wilfried's repo at <repo>/noise_impact_code, or
+wherever NOISE_IMPACT_CODE_DIR points) -- no fallback if it's missing.
 """
 
 import io
@@ -25,6 +26,8 @@ import openpyxl  # type: ignore
 import pandas as pd  # type: ignore
 from shapely.geometry import Polygon, mapping  # type: ignore
 
+from sound_model import normalize as normalize_scenario, tl_model_values
+
 NOISE_IMPACT_CODE_DIR = os.environ.get(
     "NOISE_IMPACT_CODE_DIR",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "noise_impact_code"),
@@ -41,13 +44,24 @@ from ns_pile_driving_noise_mapping.processing.auditory_weighting import _compute
 import ns_pile_driving_noise_mapping.core as _npnm_core  # noqa: E402 # type: ignore
 
 
-# Cache the multi-second CSnap TL-pickle load, keyed per-site. Monkeypatch
+# Cache the multi-second CSnap TL-pickle load, keyed per model run. Monkeypatch
 # (not a reimplementation) to stay decoupled from a package under active
 # dev elsewhere -- fragile if it changes how it imports this function
 # (silently falls back to uncached, not a crash).
 _load_tl_model_output_uncached = _npnm_core.load_tl_model_output
 _tl_model_cache: dict[tuple, dict] = {}
 _tl_model_cache_lock = threading.Lock()
+# Any point can now be run, so keep only the most recently used few (each
+# holds a run's whole TL field) instead of every one ever loaded.
+_CACHE_MAX = 6
+
+
+def _cache_put(cache: dict, key, value) -> None:
+    """Add to a cache kept in use order (call with its lock held)."""
+    cache.pop(key, None)
+    cache[key] = value
+    while len(cache) > _CACHE_MAX:
+        cache.pop(next(iter(cache)))
 
 
 def _cached_load_tl_model_output(tl_model_params):
@@ -59,11 +73,13 @@ def _cached_load_tl_model_output(tl_model_params):
     )
     with _tl_model_cache_lock:
         cached = _tl_model_cache.get(key)
+        if cached is not None:
+            _cache_put(_tl_model_cache, key, cached)
     if cached is not None:
         return cached
     result = _load_tl_model_output_uncached(tl_model_params)
     with _tl_model_cache_lock:
-        _tl_model_cache[key] = result
+        _cache_put(_tl_model_cache, key, result)
     return result
 
 
@@ -87,33 +103,18 @@ def _cached_polar_field_interpolator(ds, src_lon, src_lat, *args, **kwargs):
     )
     with _interpolator_cache_lock:
         cached = _interpolator_cache.get(key)
+        if cached is not None:
+            _cache_put(_interpolator_cache, key, cached)
     if cached is not None:
         return cached
     result = _PolarFieldInterpolator_uncached(ds, src_lon, src_lat, *args, **kwargs)
     with _interpolator_cache_lock:
-        _interpolator_cache[key] = result
+        _cache_put(_interpolator_cache, key, result)
     return result
 
 
 _npnm_core.PolarFieldInterpolator = _cached_polar_field_interpolator
 
-
-# Each site is a transmission-loss model already run offline for a fixed
-# source location/depth/frequency/date — see module docstring.
-SITES = {
-    "French Bank": dict(
-        data_folder="/home/shared/pileDrivingSoundPropagation/testFrenchBank/output/modelRun/csnapOut/",
-        src_freq=100, src_depth=135,
-        src_lon=-61.477536, src_lat=44.6143972,
-        noise_date=date(2020, 7, 15),
-    ),
-    "Sydney Bight": dict(
-        data_folder="/home/shared/pileDrivingSoundPropagation/sydneyBight/output/modelRun/csnapOut/",
-        src_freq=100, src_depth=45,
-        src_lon=-59.82201388888889, src_lat=46.522622222222225,
-        noise_date=date(2020, 7, 15),
-    ),
-}
 
 # Custom (user-entered) thresholds -- see _run_custom. Zones from them come
 # back with impact CUSTOM_IMPACT and the user's name as hearing group. The
@@ -223,21 +224,6 @@ SEL_STRIKE_FORMULAS = {
 }
 
 
-def list_sites() -> dict:
-    """Site metadata for the frontend dropdown — everything except the
-    on-disk data_folder, which is a backend implementation detail."""
-    return {
-        name: {
-            "src_lon": cfg["src_lon"],
-            "src_lat": cfg["src_lat"],
-            "src_depth": cfg["src_depth"],
-            "src_freq": cfg["src_freq"],
-            "noise_date": cfg["noise_date"].isoformat(),
-        }
-        for name, cfg in SITES.items()
-    }
-
-
 def list_options() -> dict:
     """Available hearing groups / impact types / metrics, straight from the
     package's enums — so the frontend never hardcodes a list that could
@@ -246,8 +232,8 @@ def list_options() -> dict:
     so the frontend can grey out the ones that don't. `mitigation_systems`
     `peak_spl_formulas` and `sel_strike_formulas` are MITIGATION_SYSTEMS,
     PEAK_SPL_FORMULAS and SEL_STRIKE_FORMULAS as lists, for the Source tab's
-    dropdowns. `custom_weightings` is _list_custom_weightings, for the Species
-    tab's custom thresholds."""
+    dropdowns. `custom_weightings` is the hearing groups a custom threshold
+    can be weighted by (see weighting_reductions), for the Species tab."""
     return {
         "hearing_groups": [g.value for g in HearingGroup],
         "impact_types": [i.value for i in Impact],
@@ -262,26 +248,24 @@ def list_options() -> dict:
         "sel_strike_formulas": [
             {"key": key, **cfg} for key, cfg in SEL_STRIKE_FORMULAS.items()
         ],
-        "custom_weightings": _list_custom_weightings(),
+        "custom_weightings": [{"hearing_group": hg} for hg in weighting_reductions(None)],
     }
 
 
-def _list_custom_weightings() -> list[dict]:
+def weighting_reductions(freq_hz: float | None) -> dict[str, float | None]:
     """The hearing groups the workbook has a weighting curve for, each with
-    how many dB its curve takes off the noise at each site's frequency --
-    worked out by the package's own formula, so it's what a run will use."""
+    how many dB its curve takes off the noise at freq_hz -- worked out by
+    the package's own formula, so it's what a run will use. None for every
+    group when freq_hz is None."""
     file_path = ExposureAssessmentParams._get_default_data_file_path()
     df = pd.read_excel(file_path, sheet_name="NMFS2024_MammalWeightingParams")
-    return [
-        {
-            "hearing_group": r.HearingGroup,
-            "reduction_db": {
-                site: -float(_compute_weights(cfg["src_freq"] / 1000.0, r.a, r.b, r.f1, r.f2, r.C))
-                for site, cfg in SITES.items()
-            },
-        }
+    return {
+        r.HearingGroup: (
+            None if freq_hz is None
+            else -float(_compute_weights(freq_hz / 1000.0, r.a, r.b, r.f1, r.f2, r.C))
+        )
         for r in df.itertuples()
-    ]
+    }
 
 
 def _list_thresholds() -> list[dict]:
@@ -345,7 +329,7 @@ def _read_info_blocks(*markers: str) -> dict[str, dict[str, str]]:
 
 
 def compute_impact(
-    site: str,
+    scenario: dict,
     hearing_groups: list[str],
     impact_types: list[str],
     metrics: list[str],
@@ -361,16 +345,18 @@ def compute_impact(
     peak_spl_formula: dict | None = None,
     sel_strike_formula: dict | None = None,
 ) -> dict:
-    """Run the impact model for one site and return JSON-serializable zones:
+    """Run the impact model for one scenario (see analysis/sound_model.py;
+    its model run must be done) and return JSON-serializable zones:
 
         {"source": {"lon": ..., "lat": ...},
+         "scenario": {"name", "lat", "lon", "date", "src_depth", "src_freq"},
          "mitigation": {"system", "label", "il_peak_db", "il_sel_db"} or None,
          "zones": [{"hearing_group", "impact", "metric", "threshold_db",
                      "area_km2", "geometry", "custom_index", "without"} , ...]}
 
     `geometry` is a GeoJSON Polygon, or None if the threshold was never
     exceeded anywhere. depth_range is negative metres below the surface,
-    e.g. (-40.0, -0.01). TL load is cached per site (see above); the rest
+    e.g. (-40.0, -0.01). TL load is cached per model run (see above); the rest
     re-runs fresh every call. `pairs`, if given, limits the zones to those
     (hearing group, impact) pairs -- see _run_model. `custom_thresholds`
     ({"name", "metric", "threshold_db"} each) adds zones for the user's own
@@ -398,7 +384,7 @@ def compute_impact(
     if sel_formula:
         sel_single_strike = sel_formula["level_db"]
     run_args = (
-        site, hearing_groups, impact_types, metrics, depth_range,
+        scenario, hearing_groups, impact_types, metrics, depth_range,
         spl_peak, sel_single_strike, n_strikes_per_pile, n_piles,
         assessment_period_hours, pairs, custom_thresholds, mit,
     )
@@ -437,8 +423,10 @@ def compute_impact(
             "without": without_zone,
         })
 
+    s = normalize_scenario(scenario)
     return {
         "source": {"lon": tl_model_params.src_lon, "lat": tl_model_params.src_lat},
+        "scenario": {**s, "date": s["date"].isoformat()},
         "mitigation": mit,
         "zones": zones,
     }
@@ -520,7 +508,7 @@ EXPORT_FORMATS = {
 
 
 def export_impact(
-    site: str,
+    scenario: dict,
     hearing_groups: list[str],
     impact_types: list[str],
     metrics: list[str],
@@ -565,8 +553,8 @@ def export_impact(
     if sel_formula:
         sel_single_strike = sel_formula["level_db"]
 
-    result, _, noise_level_params = _run_model(
-        site, hearing_groups, impact_types, metrics, depth_range, spl_peak,
+    result, tl_model_params, noise_level_params = _run_model(
+        scenario, hearing_groups, impact_types, metrics, depth_range, spl_peak,
         sel_single_strike, n_strikes_per_pile, n_piles, assessment_period_hours,
         pairs, custom_thresholds, mit,
     )
@@ -584,7 +572,10 @@ def export_impact(
     df_th = result["df_th"].iloc[keep].reset_index(drop=True)
     df_th_not_exceeded = result["df_th"].drop(index=result["df_th"].index[keep])
 
-    name = f"noise-impact_{site.replace(' ', '-')}_{date.today().isoformat()}"
+    s = normalize_scenario(scenario)
+    place = (s["name"] or f"{abs(s['lat']):.3f}{'N' if s['lat'] >= 0 else 'S'}"
+                          f"_{abs(s['lon']):.3f}{'E' if s['lon'] >= 0 else 'W'}")
+    name = f"noise-impact_{place.replace(' ', '-')}_{date.today().isoformat()}"
     with tempfile.TemporaryDirectory() as tmp:
         out_path = os.path.join(tmp, f"{name}{ext}")
         _npnm_core.export_hazard_zones(zone_data, df_th, out_path)
@@ -593,7 +584,7 @@ def export_impact(
         # from the file if the package renames them.
         columns = [c for c in gpd.read_file(out_path, rows=0).columns if c != "geometry"]
         readme = _export_readme(
-            format_name, site, depth_range, noise_level_params, zone_data, df_th,
+            format_name, s, tl_model_params, depth_range, noise_level_params, zone_data, df_th,
             df_th_not_exceeded, columns, mit, peak_formula, sel_formula, custom_weightings,
         )
         with open(os.path.join(tmp, f"{name}_README.txt"), "w", encoding="utf-8") as f:
@@ -607,7 +598,7 @@ def export_impact(
 
 
 def _run_model(
-    site, hearing_groups, impact_types, metrics, depth_range, spl_peak,
+    scenario, hearing_groups, impact_types, metrics, depth_range, spl_peak,
     sel_single_strike, n_strikes_per_pile, n_piles, assessment_period_hours,
     pairs=None, custom_thresholds=None, mitigation=None,
 ):
@@ -629,11 +620,10 @@ def _run_model(
     SPL_peak and SEL_single_strike by its reductions. SEL_cum is worked out
     from SEL_single_strike, so it drops by the same amount. The returned
     noise_level_params hold the lowered values."""
-    if site not in SITES:
-        raise ValueError(f"Unknown site: {site}")
     custom = _validate_custom(custom_thresholds or [])
 
-    tl_model_params = TLModelParams(model_name=site, **SITES[site])
+    s = normalize_scenario(scenario)
+    tl_model_params = TLModelParams(model_name=s["name"] or "Custom point", **tl_model_values(scenario))
     if mitigation:
         spl_peak -= mitigation["il_peak_db"]
         sel_single_strike -= mitigation["il_sel_db"]
@@ -684,7 +674,7 @@ def _validate_custom(custom_thresholds: list[dict]) -> list[dict]:
     like a hearing group in the workbook, so (name, Custom, metric)
     identifies one zone."""
     metrics = [m.value for m in Metric]
-    weightings = [w["hearing_group"] for w in _list_custom_weightings()] if any(
+    weightings = list(weighting_reductions(None)) if any(
         ct.get("weighting") for ct in custom_thresholds) else []
     lo, hi = CUSTOM_DB_RANGE
     seen = set()
@@ -820,7 +810,7 @@ _EXPORT_COLUMN_DESCRIPTIONS = {
 
 
 def _export_readme(
-    format_name, site, depth_range, noise_level_params, zone_data, df_th,
+    format_name, scenario, tl_model_params, depth_range, noise_level_params, zone_data, df_th,
     df_th_not_exceeded, columns, mitigation=None, peak_formula=None, sel_formula=None,
     custom_weightings=None,
 ) -> str:
@@ -832,7 +822,6 @@ def _export_readme(
     as the app's tooltips. `custom_weightings` is (name, metric) -> the
     hearing group whose curve a custom threshold used: its zone carries the
     user's name instead, so nothing else says which curve it was."""
-    cfg = SITES[site]
     info = _read_info_blocks("HearingGroup", "Impact", "Metric", "IsWeighted")
     # Custom thresholds aren't in the workbook's Info sheet.
     info["Impact"][CUSTOM_IMPACT] = (
@@ -843,7 +832,7 @@ def _export_readme(
         if str(th.Impact) == CUSTOM_IMPACT:
             info["HearingGroup"].setdefault(
                 str(th.HearingGroup), "Name given to a user-defined threshold (impact type Custom)")
-    lat, lon = cfg["src_lat"], cfg["src_lon"]
+    lat, lon = tl_model_params.src_lat, tl_model_params.src_lon
     shallow, deep = sorted(abs(d) for d in depth_range)
 
     def label(th) -> str:
@@ -870,7 +859,7 @@ def _export_readme(
         return [(k, info[block].get(k, "")) for k in keys]
 
     lines = [
-        f"NOISE IMPACT ZONES – {site.upper()}",
+        f"NOISE IMPACT ZONES – {(scenario['name'] or 'Custom point').upper()}",
         "",
         *textwrap.wrap(
             f"Each shape in this {format_name} is the area around the pile where "
@@ -897,9 +886,9 @@ def _export_readme(
     lines += section("SCENARIO", [
         ("Pile location", f"{abs(lat):.4f}° {'N' if lat >= 0 else 'S'}, "
                           f"{abs(lon):.4f}° {'E' if lon >= 0 else 'W'}"),
-        ("Source depth", f"{cfg['src_depth']:g} m"),
-        ("Sound frequency", f"{cfg['src_freq']:g} Hz"),
-        ("Ocean conditions date", cfg["noise_date"].isoformat()),
+        ("Source depth", f"{scenario['src_depth']:g} m"),
+        ("Sound frequency", f"{scenario['src_freq']:g} Hz"),
+        ("Ocean conditions date", scenario["date"].isoformat()),
         ("Water depths assessed", f"{shallow:g} to {deep:g} m below the surface"),
         ("Noise mitigation",
          f"{mitigation['label']}, lowering SPL peak by {mitigation['il_peak_db']:g} dB "

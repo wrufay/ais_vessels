@@ -41,14 +41,12 @@ this next — human or AI. For setup/run instructions, see [README.md](README.md
 - **Noise GeoTIFFs in `pipeline/noise_data/` are deliberately git-tracked**,
   despite being generated output — see git history around "chore: update
   .gitignore to commit the converted monthly geotiff files."
-- **Noise-impact results are only scientifically real on machines with
-  `/home/shared/noise_impact_code` and
-  `/home/shared/pileDrivingSoundPropagation` mounted** (the real transmission-
-  loss package + ~950MB CSnap dataset). Everywhere else it silently falls
-  back to a vendored package copy + small synthetic fixture data — not a
-  bug, just make sure `using_fixture_data` in the API response (and the
-  amber UI note) isn't being mistaken for a real result. See
-  `mock_api/README.md`.
+- **Noise impact needs the sound model runner.** Each pile location,
+  date, source depth and frequency needs a sound propagation model run.
+  The backend only queues it in `/home/shared/soundModelRuns`;
+  `pipeline/sound_model_runner.py` must be running on the host to do it
+  (see `pipeline/README.md`). Without it, settings that were run before
+  still work, and new ones say "Model runner is off".
 - **The `ais` database is canonical.** `ais_v2` was a temporary database
   created for a one-time vessel static-info backfill (June 2026); its data
   has since been merged into `ais`. Don't point anything at `ais_v2`.

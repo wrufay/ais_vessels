@@ -14,12 +14,13 @@ is identical regardless of which backend is running.
 - **`plots.py`** — region-stats plotting (vessel types, speed, density) for
   the region analysis panel.
 - **`noise_impact.py`** — wraps the `ns_pile_driving_noise_mapping` package
-  to compute pile-driving noise-impact zones per site/hearing-group/
-  impact-type/metric. Auto-falls-back to a vendored copy of the package
-  plus small synthetic fixture data when the real package and its ~950MB
-  CSnap dataset (normally at `/home/shared`) aren't present on this
-  machine — see `mock_api/README.md` for the fixture setup and the
-  `using_fixture_data` flag this exposes to the frontend.
+  to compute pile-driving noise-impact zones per scenario/hearing-group/
+  impact-type/metric. Needs the real package (`noise_impact_code/`).
+- **`sound_model.py`** — the scenario (pile location, date, source depth,
+  frequency): its limits, and finding, requesting and reading the sound
+  propagation model run each scenario needs. Runs are made by
+  `pipeline/sound_model_runner.py` on the host, in
+  `/home/shared/soundModelRuns`.
 
 ## To review
 

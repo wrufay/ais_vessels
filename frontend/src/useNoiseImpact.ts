@@ -1,13 +1,50 @@
 import { useEffect, useState } from "react";
 import { trackUsage } from "./usage";
+import { useStateRef } from "./useStateRef";
 
+// A ready-made site: fills in the Scenario tab's location, source depth
+// and frequency (analysis/sound_model.py's PRESET_SITES).
 export interface NoiseImpactSite {
-  src_lon: number;
-  src_lat: number;
+  lat: number;
+  lon: number;
   src_depth: number;
   src_freq: number;
-  noise_date: string;
 }
+
+// The Scenario tab's sites and limits (analysis/sound_model.py's
+// list_scenario_options). Ranges are [low, high]; dates are YYYY-MM-DD.
+export interface NoiseImpactScenarioOptions {
+  sites: Record<string, NoiseImpactSite>;
+  date_range: [string, string];
+  default_date: string;
+  freq_range_hz: [number, number];
+  src_depth_range_m: [number, number];
+}
+
+// Where and when the pile is driven -- what a sound model run is for.
+// name: a ready-made site's name, or null for any other point.
+export interface NoiseImpactScenario {
+  name: string | null;
+  lat: number;
+  lon: number;
+  date: string;
+  src_depth: number;
+  src_freq: number;
+}
+
+// Where a scenario's sound model run stands (analysis/sound_model.py's
+// run_status): "ready" = done, so zones can be worked out right away;
+// "none" = never run.
+export interface NoiseImpactModelRun {
+  state: "ready" | "running" | "queued" | "failed" | "none";
+  step: string | null;
+  ahead: number | null;
+  error: string | null;
+  runner_ok: boolean;
+}
+
+// Site dropdown value for a point that isn't a ready-made site.
+export const CUSTOM_SITE = "Custom point";
 
 // One row of the workbook's Thresholds sheet that the package can run
 // (see analysis/noise_impact.py's _list_thresholds).
@@ -95,10 +132,10 @@ export interface NoiseImpactZone extends NoiseImpactZoneShape {
 }
 
 // A hearing group a custom threshold can be weighted by, and the dB its
-// curve takes off the noise at each site's frequency.
+// curve takes off the noise at the picked frequency (null until known).
 export interface NoiseImpactCustomWeighting {
   hearing_group: string;
-  reduction_db: Record<string, number>;
+  reduction_db: number | null;
 }
 
 // A user-entered threshold (Species tab), sent with the run and compared
@@ -127,6 +164,8 @@ export interface NoiseImpactMitigation {
 
 export interface NoiseImpactResult {
   source: { lon: number; lat: number };
+  // The scenario the zones are for (date as YYYY-MM-DD).
+  scenario: NoiseImpactScenario;
   mitigation: NoiseImpactMitigation | null;
   zones: NoiseImpactZone[];
 }
@@ -198,12 +237,12 @@ export function runnablePairs(
 }
 
 // Owns state for the noise-impact feature: the "Impacts" side panel, its
-// parameter-input modal (Scenario/Pile driving/Species cards), and the run
-// against POST /api/noise-impact/compute. Site is a dropdown, not a map
-// click -- each site is a transmission-loss model already run offline for
-// a fixed source location (see analysis/noise_impact.py's module
-// docstring), so there's no map interaction here to coordinate with
-// measuring/drawing.
+// parameter panel (Scenario/Source/Species tabs), and the run. A run first
+// makes sure the scenario (location, date, source depth, frequency) has a
+// finished sound model run -- starting one and waiting for it if not (see
+// analysis/sound_model.py) -- then gets the zones from
+// POST /api/noise-impact/compute. The location can be picked on the map
+// (pickingPoint, read by Map.tsx's click handler).
 // Negative metres below the surface (0 at the surface) -- matches the
 // underlying model's own depth coordinate convention, see main.py's
 // NoiseImpactRequest.depth_range. Exported for the panel's depth Reset.
@@ -211,6 +250,61 @@ export const DEFAULT_DEPTH_MIN = -40;
 export const DEFAULT_DEPTH_MAX = -0.01;
 // Mitigation slider starts in the middle of the system's ranges.
 const DEFAULT_MITIGATION_LEVEL = 0.5;
+// How often a model run's progress is checked.
+const MODEL_RUN_POLL_MS = 3000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// "m:ss" for a run's elapsed time.
+function formatElapsed(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// The Scenario tab's own checks (the backend checks the same limits again,
+// and the model checks the point itself): a message per bad field, so
+// the panel can mark each one.
+export function scenarioProblems(
+  scenario: NoiseImpactScenario,
+  limits: NoiseImpactScenarioOptions | null
+): { location?: string; date?: string; depth?: string; freq?: string } {
+  const out: { location?: string; date?: string; depth?: string; freq?: string } = {};
+  const { lat, lon } = scenario;
+  if (!(Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180))
+    out.location = "Enter a valid latitude and longitude.";
+  if (!limits) return out;
+  const [d0, d1] = limits.date_range;
+  if (!(scenario.date >= d0 && scenario.date <= d1)) out.date = "Pick a day in January 2022.";
+  const [z0, z1] = limits.src_depth_range_m;
+  if (!(Number.isInteger(scenario.src_depth) && scenario.src_depth >= z0 && scenario.src_depth <= z1))
+    out.depth = `Depth: whole number, ${z0}–${z1} m.`;
+  const [f0, f1] = limits.freq_range_hz;
+  if (!(Number.isInteger(scenario.src_freq) && scenario.src_freq >= f0 && scenario.src_freq <= f1))
+    out.freq = `Frequency: whole number, ${f0}–${f1} Hz.`;
+  return out;
+}
+
+// Query string for GET /api/noise-impact/model-run.
+function scenarioQuery(s: NoiseImpactScenario): string {
+  return new URLSearchParams({
+    lat: String(s.lat), lon: String(s.lon), date: s.date,
+    src_depth: String(s.src_depth), src_freq: String(s.src_freq),
+  }).toString();
+}
+
+// What the Run area says while a model run goes on.
+const STEP_LABELS: Record<string, string> = {
+  checks: "checking the point",
+  seafloor: "seafloor step",
+  ocean: "ocean step",
+  csnap: "sound step",
+};
+function modelRunProgress(run: NoiseImpactModelRun, elapsedMs: number): string {
+  const time = formatElapsed(elapsedMs);
+  if (run.state === "queued")
+    return `Model run waiting for ${run.ahead ?? 1} other run${run.ahead === 1 ? "" : "s"} · ${time}`;
+  return `Model run: ${STEP_LABELS[run.step ?? ""] ?? "starting"} · ${time}`;
+}
 
 export function useNoiseImpact(apiBase: string) {
   const [showImpactsPanel, setShowImpactsPanel] = useState(false);
@@ -234,7 +328,8 @@ export function useNoiseImpact(apiBase: string) {
   // mooring/region layers, panel switching) just always work normally.
   const [showNoiseImpact, setShowNoiseImpact] = useState(true);
 
-  const [sites, setSites] = useState<Record<string, NoiseImpactSite>>({});
+  const [scenarioOptions, setScenarioOptions] = useState<NoiseImpactScenarioOptions | null>(null);
+  const sites = scenarioOptions?.sites ?? {};
   const [options, setOptions] = useState<NoiseImpactOptions>({
     hearing_groups: [],
     impact_types: [],
@@ -250,7 +345,30 @@ export function useNoiseImpact(apiBase: string) {
     impact_types: {},
   });
 
-  const [site, setSite] = useState("");
+  // The Site dropdown: a ready-made site's name, or CUSTOM_SITE. Picking a
+  // site fills in its location, depth and frequency; typing or picking
+  // another location switches it to CUSTOM_SITE.
+  const [site, setSiteValue] = useState("");
+  // 0 until the sites load (not NaN: NumberField compares values with
+  // !==, and NaN never equals itself). Nothing is checked or fetched
+  // before then (see scenarioKey).
+  const [srcLat, setSrcLatValue] = useState(0);
+  const [srcLon, setSrcLonValue] = useState(0);
+  const [noiseDate, setNoiseDate] = useState("");
+  const [srcDepth, setSrcDepth] = useState(0);
+  const [srcFreq, setSrcFreq] = useState(0);
+  // "Pick on map" is on: the next map click sets the location (Map.tsx
+  // reads the ref in its click handler).
+  const [pickingPoint, setPickingPoint, pickingPointRef] = useStateRef(false);
+  // The model run for the current inputs (null while unknown or invalid).
+  const [modelRun, setModelRun] = useState<NoiseImpactModelRun | null>(null);
+  // Seafloor depth (m) at the location from the app's depth data, null
+  // over land or outside it, undefined while loading.
+  const [seafloorM, setSeafloorM] = useState<number | null | undefined>(undefined);
+  // dB each hearing group's weighting takes off at the picked frequency.
+  const [weightingDb, setWeightingDb] = useState<Record<string, number>>({});
+  // While Run waits for a model run: what to show in the Run area.
+  const [runProgress, setRunProgress] = useState<string | null>(null);
   // Picked threshold-grid cells, as pairKey strings.
   const [pairs, setPairs] = useState<string[]>([]);
   const [metrics, setMetrics] = useState<string[]>([]);
@@ -295,11 +413,11 @@ export function useNoiseImpact(apiBase: string) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<NoiseImpactResult | null>(null);
-  // The site `result` was computed for -- NOT the same as `site`, which is
-  // just the dropdown's current value and changes the moment the user picks
-  // another one. The map/legend read this instead, so switching sites
-  // changes nothing on screen until the next Run.
-  const [resultSite, setResultSite] = useState("");
+  // The site name `result` was computed for ("" for a custom point) --
+  // NOT `site`, which changes the moment the user picks another one. The
+  // map/legend read this, so switching sites changes nothing on screen
+  // until the next Run.
+  const resultSite = result?.scenario.name ?? "";
   const [visibleZoneKeys, setVisibleZoneKeys] = useState<Set<string>>(new Set());
   // Zones whose "without mitigation" outline is shown too (zoneKey) --
   // none by default, each turned on from its results row.
@@ -338,10 +456,12 @@ export function useNoiseImpact(apiBase: string) {
   useEffect(() => {
     fetch(`${apiBase}/api/noise-impact/sites`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: Record<string, NoiseImpactSite> | null) => {
+      .then((data: NoiseImpactScenarioOptions | null) => {
         if (!data) return;
-        setSites(data);
-        setSite((prev) => prev || Object.keys(data)[0] || "");
+        setScenarioOptions(data);
+        const first = Object.keys(data.sites)[0];
+        if (first) applySite(first, data.sites);
+        setNoiseDate(data.default_date);
       })
       .catch(() => {});
     fetch(`${apiBase}/api/noise-impact/options`)
@@ -367,6 +487,149 @@ export function useNoiseImpact(apiBase: string) {
       })
       .catch(() => {});
   }, [apiBase]);
+
+  // The scenario as the inputs stand. name only when the location is
+  // still exactly the picked site's.
+  const preset = sites[site];
+  const scenario: NoiseImpactScenario = {
+    name: preset && preset.lat === srcLat && preset.lon === srcLon ? site : null,
+    lat: srcLat,
+    lon: srcLon,
+    date: noiseDate,
+    src_depth: srcDepth,
+    src_freq: srcFreq,
+  };
+  const scenarioInvalid =
+    !scenarioOptions || Object.keys(scenarioProblems(scenario, scenarioOptions)).length > 0;
+  const scenarioKey = scenarioInvalid ? "" : scenarioQuery(scenario);
+
+  function applySite(name: string, from: Record<string, NoiseImpactSite> = sites) {
+    setSiteValue(name);
+    const s = from[name];
+    if (!s) return;
+    setSrcLatValue(s.lat);
+    setSrcLonValue(s.lon);
+    setSrcDepth(s.src_depth);
+    setSrcFreq(s.src_freq);
+  }
+  function setSrcLat(v: number) {
+    setSrcLatValue(v);
+    setSiteValue(CUSTOM_SITE);
+  }
+  function setSrcLon(v: number) {
+    setSrcLonValue(v);
+    setSiteValue(CUSTOM_SITE);
+  }
+  // A map click while picking: 4 decimals (~10 m) is plenty for a pile.
+  function pickPoint(lat: number, lon: number) {
+    setSrcLatValue(Math.round(lat * 1e4) / 1e4);
+    setSrcLonValue(Math.round(lon * 1e4) / 1e4);
+    setSiteValue(CUSTOM_SITE);
+    setPickingPoint(false);
+  }
+
+  // Status of the model run for the current inputs, checked shortly after
+  // they stop changing, and every few seconds while one runs or waits.
+  useEffect(() => {
+    setModelRun(null);
+    if (!scenarioKey) return;
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      fetch(`${apiBase}/api/noise-impact/model-run?${scenarioKey}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: NoiseImpactModelRun | null) => {
+          if (stop) return;
+          setModelRun(data);
+          if (data && (data.state === "running" || data.state === "queued"))
+            timer = setTimeout(check, MODEL_RUN_POLL_MS);
+        })
+        .catch(() => {});
+    };
+    timer = setTimeout(check, 400);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [apiBase, scenarioKey]);
+
+  // Seafloor depth at the location, for the Scenario tab's hint.
+  useEffect(() => {
+    setSeafloorM(undefined);
+    if (!scenarioOptions) return;
+    let stop = false;
+    const timer = setTimeout(() => {
+      fetch(`${apiBase}/api/depth?lat=${srcLat}&lon=${srcLon}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { depth_m: number | null } | null) => {
+          if (!stop) setSeafloorM(data ? data.depth_m : null);
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [apiBase, srcLat, srcLon, scenarioOptions]);
+
+  // Weighting reductions at the picked frequency (Species tab).
+  useEffect(() => {
+    setWeightingDb({});
+    if (!(srcFreq > 0)) return;
+    let stop = false;
+    const timer = setTimeout(() => {
+      fetch(`${apiBase}/api/noise-impact/weightings?freq=${srcFreq}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: Record<string, number> | null) => {
+          if (!stop && data) setWeightingDb(data);
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [apiBase, srcFreq]);
+  const customWeightings: NoiseImpactCustomWeighting[] = options.custom_weightings.map((w) => ({
+    hearing_group: w.hearing_group,
+    reduction_db: weightingDb[w.hearing_group] ?? null,
+  }));
+
+  // Makes sure the scenario has a finished model run: starts one if
+  // needed and waits for it, showing its progress. Throws with the run's
+  // message if it fails.
+  async function ensureModelRun(s: NoiseImpactScenario) {
+    const query = scenarioQuery(s);
+    let run: NoiseImpactModelRun | null = await fetch(`${apiBase}/api/noise-impact/model-run?${query}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (run?.state === "ready") return;
+    const started = Date.now();
+    setRunProgress("Starting model run…");
+    try {
+      const res = await fetch(`${apiBase}/api/noise-impact/model-run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(s),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.detail || `Model run request failed (${res.status})`);
+      }
+      run = await res.json();
+      while (run && (run.state === "queued" || run.state === "running")) {
+        setRunProgress(modelRunProgress(run, Date.now() - started));
+        setModelRun(run);
+        await sleep(MODEL_RUN_POLL_MS);
+        const r = await fetch(`${apiBase}/api/noise-impact/model-run?${query}`);
+        if (r.ok) run = await r.json();
+      }
+      if (run) setModelRun(run);
+      if (run?.state !== "ready") throw new Error(`Model run failed: ${run?.error ?? "unknown error"}`);
+    } finally {
+      setRunProgress(null);
+    }
+  }
 
   // With sync on, a change in either "Calculate" section is copied to the
   // other. The exception is a peak SPL reference with no SEL formula
@@ -434,14 +697,15 @@ export function useNoiseImpact(apiBase: string) {
   // results list, legend, and any error), so Reset is a full "start over".
   function resetParams() {
     setResult(null);
-    setResultSite("");
     setVisibleZoneKeys(new Set());
     setVisibleWithoutKeys(new Set());
     setUndefinedCombos([]);
     setError(null);
     setLastRunRequest(null);
     setExportError(null);
-    setSite(Object.keys(sites)[0] ?? "");
+    applySite(Object.keys(sites)[0] ?? "");
+    setNoiseDate(scenarioOptions?.default_date ?? "");
+    setPickingPoint(false);
     setPairs([]);
     setMetrics(options.metrics);
     setCustomThresholds([]);
@@ -472,7 +736,7 @@ export function useNoiseImpact(apiBase: string) {
     // Custom thresholds carry their own metric, so they run even with no
     // grid pick or no metric ticked.
     const ready =
-      site &&
+      !scenarioInvalid &&
       (runPairs.length > 0 || customThresholds.length > 0) &&
       peakSplUsed !== null &&
       peakSplUsed > 0 &&
@@ -492,7 +756,7 @@ export function useNoiseImpact(apiBase: string) {
     // An empty pairs list (only custom thresholds) skips the workbook run.
     const mitigation = options.mitigation_systems.find((m) => m.key === mitigationSystem);
     const request = {
-      site,
+      scenario,
       hearing_groups: [...new Set(runPairs.map(([hg]) => hg))],
       impact_types: [...new Set(runPairs.map(([, it]) => it))],
       pairs: runPairs,
@@ -519,6 +783,7 @@ export function useNoiseImpact(apiBase: string) {
           : null,
     };
     try {
+      await ensureModelRun(scenario);
       const res = await fetch(`${apiBase}/api/noise-impact/compute`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -534,7 +799,6 @@ export function useNoiseImpact(apiBase: string) {
         if (z.custom_index !== null) z.custom_index = colorByName.get(z.hearing_group) ?? z.custom_index;
       });
       setResult(data);
-      setResultSite(site);
       setLastRunRequest(request);
 
       // Default visibility: when a hearing-group/impact-type pair has a
@@ -632,8 +896,14 @@ export function useNoiseImpact(apiBase: string) {
     showImpactsPanel, setShowImpactsPanel,
     showParamsPanel, setShowParamsPanel,
     showNoiseImpact, setShowNoiseImpact,
-    sites, options, info,
-    site, setSite,
+    sites, scenarioOptions, options, info,
+    site, setSite: applySite,
+    srcLat, setSrcLat, srcLon, setSrcLon,
+    noiseDate, setNoiseDate,
+    srcDepth, setSrcDepth, srcFreq, setSrcFreq,
+    scenario, scenarioInvalid,
+    pickingPoint, setPickingPoint, pickingPointRef, pickPoint,
+    modelRun, seafloorM, customWeightings, runProgress,
     pairs, setPairs,
     metrics, toggleMetric,
     customThresholds, setCustomThresholds,

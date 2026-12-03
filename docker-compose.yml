@@ -40,9 +40,11 @@ services:
       # copies each use their own version. analysis/noise_impact.py looks
       # for it at ../noise_impact_code, i.e. /app/noise_impact_code here.
       - ./noise_impact_code:/app/noise_impact_code:ro
-      # its precomputed transmission-loss model data -- mounted at the same
-      # absolute host path since noise_impact.py's SITES hardcodes it.
-      - /home/shared/pileDrivingSoundPropagation:/home/shared/pileDrivingSoundPropagation:ro
+      # sound model runs for noise impact (analysis/sound_model.py): the
+      # backend writes job files there and reads the results, which
+      # pipeline/sound_model_runner.py (on the host) makes. Same absolute
+      # path, since run status files hold it. Read-write for the job files.
+      - /home/shared/soundModelRuns:/home/shared/soundModelRuns
       # seabed depth files for the cursor depth readout (analysis/bathymetry.py)
       - /home/shared/bathymetry:/home/shared/bathymetry:ro
       # Ocean basemap fill tiles (pipeline/make_bathymetry_tiles.py), kept in

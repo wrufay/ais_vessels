@@ -8,7 +8,6 @@ import {
   EXPORT_FORMATS,
   type ExportFormat,
   type NoiseImpactResult,
-  type NoiseImpactSite,
 } from "../../useNoiseImpact";
 import { zoneColor, IMPACT_DASH, formatKmOrTiny } from "../../utils/noiseImpactStyles";
 
@@ -49,7 +48,6 @@ function ImpactsPanel({
   visibleWithoutKeys,
   onToggleWithout,
   siteName,
-  siteMeta,
   undefinedCombos,
   starSize,
   setStarSize,
@@ -71,7 +69,6 @@ function ImpactsPanel({
   visibleWithoutKeys: Set<string>;
   onToggleWithout: (key: string) => void;
   siteName: string;
-  siteMeta: NoiseImpactSite | undefined;
   undefinedCombos: string[];
   starSize: number;
   setStarSize: (v: number) => void;
@@ -166,7 +163,7 @@ function ImpactsPanel({
 
       {result && (
         <div className="px-5 pb-6 flex flex-col gap-2">
-          <NoiseImpactLegend result={result} siteName={siteName} siteMeta={siteMeta} />
+          <NoiseImpactLegend result={result} siteName={siteName} />
 
           <div className="pt-3 pb-1 text-[11px] font-semibold font-geologica text-slate-400 dark:text-slate-500 uppercase tracking-wider">
             Zones

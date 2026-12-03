@@ -1,0 +1,223 @@
+"""The sound propagation model runs behind the noise-impact zones: which
+settings a user may pick, and finding, requesting and reading runs.
+
+A "scenario" is where and when the pile is driven: source lat/lon, the day
+of ocean conditions, source depth and frequency. Each scenario needs one
+run of the sound propagation model (run_model.py in
+/tank/projects/csrf/soundpropagation_app, see its CHANGES.md), which gives
+the transmission loss along lines out from the pile. The noise-impact
+package (analysis/noise_impact.py) reads that run's files.
+
+This backend never runs the model itself. It writes a job file into
+<RUNS_DIR>/queue/, and pipeline/sound_model_runner.py, running on the host,
+does the run and keeps <RUNS_DIR>/<run id>/status.json up to date, with the
+results in <RUNS_DIR>/<run id>/csnapOut/ once it's done (see that script
+for why, and for where the full run is kept). A finished run is kept, so
+the same scenario later needs no new run.
+
+Limits for now: the ocean data has only January 2022
+(/tank/data/gloryDaily/2022/01), and the seafloor file covers 113-38 W,
+22.5-55.8 N. The model itself checks the point (land, outside the data,
+too shallow, source below the seafloor) and fails the run with a message
+if it's not usable. To allow more dates, add the ocean files and widen
+DATE_RANGE.
+"""
+
+import json
+import math
+import os
+import time
+from datetime import date
+
+# Under /home: the backend's snap docker can't mount /tank.
+RUNS_DIR = os.environ.get("SOUND_MODEL_RUNS_DIR", "/home/shared/soundModelRuns")
+QUEUE_DIR = os.path.join(RUNS_DIR, "queue")
+
+# The days with ocean data (see module docstring).
+DATE_RANGE = (date(2022, 1, 1), date(2022, 1, 31))
+DEFAULT_DATE = date(2022, 1, 15)
+# Whole numbers only: run_model.py takes whole metres and Hz. CSnap gets
+# slower as frequency and water depth go up (1000 Hz at French Bank: 46 s;
+# 100 Hz in 2,756 m of water: 3.8 min), so higher ones are left out until
+# they have been tried.
+FREQ_RANGE_HZ = (10, 1000)
+SRC_DEPTH_RANGE_M = (1, 1000)
+# Lat/lon are rounded to this many decimals (about 1 m), so the same point
+# typed twice reuses the same run.
+LATLON_DECIMALS = 5
+# The runner writes runner_alive every 2 s; older than this = not running.
+RUNNER_STALE_S = 30
+# More waiting jobs than this are refused.
+MAX_QUEUE = 10
+
+# Ready-made sites (the app's Site list). Their settings are the ones
+# Jinshan's model runs used; choosing one only fills in these values, so
+# they run and are reused like any other point.
+PRESET_SITES = {
+    "French Bank": dict(lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
+    "Sydney Bight": dict(lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
+}
+
+
+def list_scenario_options() -> dict:
+    """The Scenario tab's sites, limits and starting date."""
+    return {
+        "sites": PRESET_SITES,
+        "date_range": [d.isoformat() for d in DATE_RANGE],
+        "default_date": DEFAULT_DATE.isoformat(),
+        "freq_range_hz": list(FREQ_RANGE_HZ),
+        "src_depth_range_m": list(SRC_DEPTH_RANGE_M),
+    }
+
+
+def normalize(scenario: dict) -> dict:
+    """Checked and rounded scenario values, or ValueError with a message
+    for the user. `name` (a preset site's name, or None) is only a label."""
+    try:
+        lat = round(float(scenario["lat"]), LATLON_DECIMALS)
+        lon = round(float(scenario["lon"]), LATLON_DECIMALS)
+        src_depth = float(scenario["src_depth"])
+        src_freq = float(scenario["src_freq"])
+        day = date.fromisoformat(str(scenario["date"]))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Location, date, source depth and frequency must all be filled in.")
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("The location is not a valid latitude and longitude.")
+    if not DATE_RANGE[0] <= day <= DATE_RANGE[1]:
+        raise ValueError(f"Date must be from {DATE_RANGE[0]} to {DATE_RANGE[1]}.")
+    for value, (low, high), what, unit in (
+        (src_depth, SRC_DEPTH_RANGE_M, "Source depth", "m"),
+        (src_freq, FREQ_RANGE_HZ, "Frequency", "Hz"),
+    ):
+        if value != int(value) or not low <= value <= high:
+            raise ValueError(f"{what} must be a whole number from {low} to {high} {unit}.")
+    name = scenario.get("name")
+    return dict(
+        name=name if name in PRESET_SITES else None,
+        lat=lat, lon=lon, date=day, src_depth=int(src_depth), src_freq=int(src_freq),
+    )
+
+
+def run_id(s: dict) -> str:
+    """Folder (and job file) name for a normalized scenario."""
+    return (f"{s['lat']:.{LATLON_DECIMALS}f}_{s['lon']:.{LATLON_DECIMALS}f}_"
+            f"{s['date']:%Y%m%d}_{s['src_depth']}m_{s['src_freq']}Hz")
+
+
+def _read_json(path: str) -> dict | None:
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _runner() -> dict | None:
+    """The runner's heartbeat, or None when it isn't running."""
+    path = os.path.join(RUNS_DIR, "runner_alive")
+    try:
+        if time.time() - os.path.getmtime(path) > RUNNER_STALE_S:
+            return None
+    except OSError:
+        return None
+    return _read_json(path) or {}
+
+
+def _queued() -> list[str]:
+    """Waiting job ids, oldest first."""
+    try:
+        names = [n for n in os.listdir(QUEUE_DIR) if n.endswith(".json")]
+    except OSError:
+        return []
+    names.sort(key=lambda n: os.path.getmtime(os.path.join(QUEUE_DIR, n)))
+    return [n[:-len(".json")] for n in names]
+
+
+def _user_error(error: str | None) -> str:
+    """run_model.py writes "<Exception type>: <message>". Its own checks
+    (land, too shallow, ...) raise ValueError with a message for the user;
+    anything else is an unexpected failure."""
+    if not error:
+        return "The model run failed."
+    kind, _, message = error.partition(": ")
+    if kind in ("ValueError", "RuntimeError") and message:
+        return message
+    return f"The model run failed ({error[:200]})."
+
+
+def run_status(scenario: dict) -> dict:
+    """Where this scenario's model run stands:
+
+        {"state": "ready" | "running" | "queued" | "failed" | "none",
+         "step": the running step (checks, seafloor, ocean, csnap) or None,
+         "ahead": runs to wait for before this one starts (queued only),
+         "error": message (failed only),
+         "runner_ok": whether the runner is taking jobs}
+    """
+    s = normalize(scenario)
+    rid = run_id(s)
+    runner = _runner()
+    out = {"state": "none", "step": None, "ahead": None, "error": None, "runner_ok": runner is not None}
+    status = _read_json(os.path.join(RUNS_DIR, rid, "status.json"))
+    if status:
+        state = status.get("state")
+        if state == "done":
+            out["state"] = "ready"
+        elif state == "failed":
+            out.update(state="failed", error=_user_error(status.get("error")))
+        elif state == "running":
+            # A runner that stopped mid-run marks it failed when it starts
+            # again; until then, say so instead of "running" forever.
+            if runner is None:
+                out.update(state="failed", error="The run was cut off (the model runner stopped).")
+            else:
+                out.update(state="running", step=status.get("step"))
+    queued = _queued()
+    if rid in queued and out["state"] in ("none", "failed"):
+        busy = 1 if runner and runner.get("job") else 0
+        out.update(state="queued", error=None, ahead=queued.index(rid) + busy)
+    return out
+
+
+def request_run(scenario: dict) -> dict:
+    """Queue a model run for this scenario unless it's ready, running or
+    already queued (a failed one is tried again), then return run_status."""
+    s = normalize(scenario)
+    current = run_status(scenario)
+    if current["state"] in ("ready", "running", "queued"):
+        return current
+    if not current["runner_ok"]:
+        raise RuntimeError("The model runner is not running, so new model runs can't start.")
+    if len(_queued()) >= MAX_QUEUE:
+        raise RuntimeError("Too many model runs are waiting. Try again later.")
+    job = {
+        "lat": s["lat"], "lon": s["lon"], "date": s["date"].isoformat(),
+        "src_depth": s["src_depth"], "freq": s["src_freq"],
+        "retry": current["state"] == "failed",
+    }
+    rid = run_id(s)
+    tmp = os.path.join(QUEUE_DIR, f".{rid}.tmp")
+    with open(tmp, "w") as f:
+        json.dump(job, f)
+    # Readable by the runner, which runs as a normal user (this backend
+    # runs as root in its container).
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, os.path.join(QUEUE_DIR, f"{rid}.json"))
+    return run_status(scenario)
+
+
+def tl_model_values(scenario: dict) -> dict:
+    """The noise-impact package's TLModelParams values (all but
+    model_name) for a scenario whose run is done; ValueError otherwise.
+    The source point is the one the model used: run_model.py moves a point
+    that sits exactly on an ocean grid line by about 1 m."""
+    s = normalize(scenario)
+    status = _read_json(os.path.join(RUNS_DIR, run_id(s), "status.json"))
+    if not status or status.get("state") != "done":
+        raise ValueError("The sound model has not been run for these settings yet. Press Run to start it.")
+    lat, lon = status.get("point_used") or (s["lat"], s["lon"])
+    return dict(
+        data_folder=status["tl_folder"],
+        src_freq=s["src_freq"], src_depth=s["src_depth"],
+        src_lon=lon, src_lat=lat, noise_date=s["date"],
+    )
