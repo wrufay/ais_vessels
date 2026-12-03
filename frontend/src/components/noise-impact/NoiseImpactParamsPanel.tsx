@@ -1340,13 +1340,7 @@ function ModelRunStatus({ run }: { run: NoiseImpactModelRun | null }) {
   if (run.state === "ready") return <div className={green}>Sound model ready for these settings.</div>;
   if (run.state === "running") return <div className={grey}>Sound model running for these settings.</div>;
   if (run.state === "queued") return <div className={grey}>Sound model run waiting to start.</div>;
-  if (run.state === "failed")
-    return (
-      <div className={red}>
-        Model run failed: {run.error}
-        {run.runner_ok && <> Run tries again.</>}
-      </div>
-    );
+  if (run.state === "failed") return <div className={red}>Model run failed: {run.error}</div>;
   if (!run.runner_ok) return <div className={red}>Model runner is off. New runs can't start.</div>;
   return <div className={warningBarClass}>New model run needed: about 1–5 min.</div>;
 }
