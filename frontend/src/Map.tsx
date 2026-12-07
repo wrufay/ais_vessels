@@ -1027,8 +1027,8 @@ function ShipMap() {
           source: scenarioPointSourceRef.current,
           style: new Style({
             image: new CircleStyle({
-              radius: 9,
-              stroke: new Stroke({ color: "#3d5a80", width: 2.5 }),
+              radius: 6,
+              stroke: new Stroke({ color: "#3d5a80", width: 2 }),
               fill: new Fill({ color: "rgba(255,255,255,0.35)" }),
             }),
           }),
