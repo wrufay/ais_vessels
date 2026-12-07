@@ -24,7 +24,8 @@ for the shared docstring convention and resumability pattern these follow.
   (gitignored).
 - **`sound_model_runner.py`** — runs the sound propagation model
   (`/tank/projects/csrf/soundpropagation_app/codes/run_model.py`) for the
-  app's noise-impact Scenario tab, one job at a time, under a memory cap.
+  app's noise-impact Scenario tab, up to 2 runs at once, each under a
+  6 GB memory cap (a run peaks at about 3.4 GB).
   The backend queues jobs in `/home/shared/soundModelRuns/queue/`; full
   runs go to `/tank/projects/csrf/soundpropagation_app/app_runs/`, and the
   results the app reads are copied to `/home/shared/soundModelRuns/`

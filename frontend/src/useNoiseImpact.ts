@@ -303,8 +303,9 @@ const STEP_LABELS: Record<string, string> = {
 };
 function modelRunProgress(run: NoiseImpactModelRun, elapsedMs: number): string {
   const time = formatElapsed(elapsedMs);
-  if (run.state === "queued")
-    return `Model run waiting for ${run.ahead ?? 1} other run${run.ahead === 1 ? "" : "s"} · ${time}`;
+  // ahead 0: queued, but the runner takes it within a few seconds.
+  if (run.state === "queued" && run.ahead)
+    return `Model run waiting for ${run.ahead} other run${run.ahead === 1 ? "" : "s"} · ${time}`;
   return `Model run: ${STEP_LABELS[run.step ?? ""] ?? "starting"} · ${time}`;
 }
 

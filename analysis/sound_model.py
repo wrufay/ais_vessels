@@ -123,6 +123,16 @@ def _runner() -> dict | None:
     return _read_json(path) or {}
 
 
+def _running(runner: dict | None) -> tuple[list[str], int]:
+    """Job ids the runner is running, and how many it runs at once. An
+    older runner (one run at a time) only writes "job"."""
+    if not runner:
+        return [], 0
+    if "jobs" in runner:
+        return list(runner["jobs"] or []), int(runner.get("slots") or 1)
+    return ([runner["job"]] if runner.get("job") else []), 1
+
+
 def _queued() -> list[str]:
     """Waiting job ids, oldest first."""
     try:
@@ -150,7 +160,8 @@ def run_status(scenario: dict) -> dict:
 
         {"state": "ready" | "running" | "queued" | "failed" | "none",
          "step": the running step (checks, seafloor, ocean, csnap) or None,
-         "ahead": runs to wait for before this one starts (queued only),
+         "ahead": runs that must end before this one starts (queued
+                  only; 0 = it starts within a few seconds),
          "error": message (failed only),
          "runner_ok": whether the runner is taking jobs}
     """
@@ -172,10 +183,16 @@ def run_status(scenario: dict) -> dict:
                 out.update(state="failed", error="The run was cut off (the model runner stopped).")
             else:
                 out.update(state="running", step=status.get("step"))
-    queued = _queued()
-    if rid in queued and out["state"] in ("none", "failed"):
-        busy = 1 if runner and runner.get("job") else 0
-        out.update(state="queued", error=None, ahead=queued.index(rid) + busy)
+    running, slots = _running(runner)
+    if rid in running and out["state"] == "none":
+        # Taken by the runner, before the model has written its first status.
+        out["state"] = "running"
+        return out
+    # A running job's file stays in the queue until its status.json exists.
+    waiting = [q for q in _queued() if q not in running]
+    if rid in waiting and out["state"] in ("none", "failed"):
+        free = max(0, slots - len(running))
+        out.update(state="queued", error=None, ahead=max(0, waiting.index(rid) + 1 - free))
     return out
 
 
@@ -188,7 +205,8 @@ def request_run(scenario: dict) -> dict:
         return current
     if not current["runner_ok"]:
         raise RuntimeError("The model runner is not running, so new model runs can't start.")
-    if len(_queued()) >= MAX_QUEUE:
+    running, _ = _running(_runner())
+    if len([q for q in _queued() if q not in running]) >= MAX_QUEUE:
         raise RuntimeError("Too many model runs are waiting. Try again later.")
     job = {
         "lat": s["lat"], "lon": s["lon"], "date": s["date"].isoformat(),

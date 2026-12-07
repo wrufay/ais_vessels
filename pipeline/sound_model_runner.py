@@ -1,6 +1,6 @@
 """
-Runs the sound propagation model for the noise impact app, one job at a
-time.
+Runs the sound propagation model for the noise impact app, up to 2 jobs
+at a time (--parallel).
 
 Why this exists: a new pile location, date, source depth or frequency
 needs a new run of the sound propagation model (run_model.py in
@@ -21,10 +21,13 @@ Two folders:
   by hand.
 
 How it works:
-- Every 2 s it takes the oldest job file in <runs>/queue/.
-- It runs run_model.py into <work>/<job id>/ under
+- Every 2 s, while fewer than --parallel runs are going, it starts the
+  oldest job file in <runs>/queue/ that isn't running yet.
+- Each run is run_model.py into <work>/<job id>/ under
   `systemd-run --user --scope -p MemoryMax=...`, so a run that uses too
-  much memory stops itself, not the server.
+  much memory stops itself, not the server. A run peaks at about 3.4 GB
+  (see the model's CHANGES.md), so the 6 GB cap leaves room, and 2 runs
+  at once use at most 12 GB.
 - While it runs, run_model.py's status.json (running / done / failed) is
   copied to <runs>/<job id>/status.json, so the backend can follow it.
   When it is done, csnapOut/ is copied over first, and status.json then
@@ -33,7 +36,8 @@ How it works:
 - The job file is removed once <runs>/<job id>/status.json exists, so the
   backend always sees either the job file or the status.
 - Every few seconds it writes <runs>/runner_alive, so the backend can tell
-  that someone is taking jobs (and which one is running).
+  that someone is taking jobs, which ones are running ("jobs") and how
+  many can run at once ("slots").
 - A job for a run that failed before (retry: true) moves the old folders
   to failed/ first.
 
@@ -43,8 +47,8 @@ Commands (from the repo folder; keep it running, e.g. in tmux):
     python3 pipeline/sound_model_runner.py
     python3 pipeline/sound_model_runner.py --runs /home/shared/soundModelRuns \
         --work /tank/projects/csrf/soundpropagation_app/app_runs \
-        --memory-max 12G --workers 12 --time-limit-min 30
-Stop with Ctrl+C (or kill, i.e. SIGTERM). A run in progress is stopped
+        --parallel 2 --memory-max 6G --workers 12 --time-limit-min 30
+Stop with Ctrl+C (or kill, i.e. SIGTERM). Runs in progress are stopped
 and marked failed.
 """
 
@@ -57,6 +61,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 MODEL_DIR = "/tank/projects/csrf/soundpropagation_app"
@@ -92,9 +97,12 @@ def write_json(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def heartbeat(runs: str, job: str | None, since: str) -> None:
+def heartbeat(runs: str, jobs: list[str], slots: int, since: str) -> None:
     write_json(f"{runs}/runner_alive", {
-        "pid": os.getpid(), "since": since, "updated": now(), "job": job,
+        "pid": os.getpid(), "since": since, "updated": now(),
+        "jobs": jobs, "slots": slots,
+        # For backends from before 2 runs at once, which read only this.
+        "job": jobs[0] if jobs else None,
     })
 
 
@@ -108,7 +116,7 @@ def mark_failed(run_dir: str, reason: str) -> None:
 
 def fix_interrupted(runs: str) -> None:
     """A run still "running" when the runner starts was cut off by the
-    last runner stopping (only one runner, one run at a time)."""
+    last runner stopping (only one runner runs)."""
     for name in os.listdir(runs):
         status = read_json(f"{runs}/{name}/status.json")
         if status and status.get("state") == "running":
@@ -116,8 +124,11 @@ def fix_interrupted(runs: str) -> None:
             log(f"{name}: was cut off, marked failed")
 
 
-def oldest_job(queue: str) -> str | None:
-    names = [n for n in os.listdir(queue) if n.endswith(".json")]
+def oldest_job(queue: str, running) -> str | None:
+    """The oldest job file that isn't running yet (a running job's file
+    stays in the queue until its status.json is in the app folder)."""
+    names = [n for n in os.listdir(queue)
+             if n.endswith(".json") and n[:-len(".json")] not in running]
     if not names:
         return None
     names.sort(key=lambda n: os.path.getmtime(f"{queue}/{n}"))
@@ -170,14 +181,30 @@ def finish(work_run: str, app_run: str) -> None:
     write_json(f"{app_run}/status.json", status)
 
 
-def run_job(args, runs: str, work: str, job_file: str, since: str) -> None:
+class Run:
+    """One model run in progress."""
+
+    def __init__(self, job_id: str, job_path: str, app_run: str, work_run: str,
+                 unit: str, proc: subprocess.Popen, stderr) -> None:
+        self.job_id, self.job_path = job_id, job_path
+        self.app_run, self.work_run = app_run, work_run
+        self.unit, self.proc, self.stderr = unit, proc, stderr
+        self.started = time.time()
+
+    def stop_scope(self) -> None:
+        subprocess.run(["systemctl", "--user", "stop", f"{self.unit}.scope"], check=False)
+        self.proc.wait()
+
+
+def start_job(args, runs: str, work: str, job_file: str) -> Run | None:
+    """Start the run for a job file, or remove the file if it can't run."""
     queue = f"{runs}/queue"
     job_id = job_file[:-len(".json")]
     job_path = f"{queue}/{job_file}"
     if not JOB_ID.fullmatch(job_id):
         log(f"{job_file}: bad job name, removed")
         os.remove(job_path)
-        return
+        return None
     job = read_json(job_path)
     app_run, work_run = f"{runs}/{job_id}", f"{work}/{job_id}"
     if os.path.exists(app_run):
@@ -187,7 +214,7 @@ def run_job(args, runs: str, work: str, job_file: str, since: str) -> None:
         else:
             log(f"{job_id}: already has a run folder, job removed")
             os.remove(job_path)
-            return
+            return None
     if os.path.exists(work_run):
         log(f"{job_id}: old work folder moved to {move_aside(work, work_run)}")
     try:
@@ -195,60 +222,75 @@ def run_job(args, runs: str, work: str, job_file: str, since: str) -> None:
     except (KeyError, TypeError, ValueError) as e:
         log(f"{job_id}: bad job file ({e}), removed")
         os.remove(job_path)
-        return
+        return None
 
-    unit = f"soundmodel-{os.getpid()}-{int(time.time())}"
+    # One scope per run, named after the job's start time and id.
+    unit = f"soundmodel-{os.getpid()}-{int(time.time())}-{abs(hash(job_id)) % 10**6}"
     full = [
         "systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
         "-p", f"MemoryMax={args.memory_max}", "-p", "MemorySwapMax=0",
         MODEL_PYTHON, *cmd,
     ]
     log(f"{job_id}: started")
-    heartbeat(runs, job_id, since)
-    started = time.time()
+    # stderr into a temporary file, not a pipe: a pipe nobody reads while
+    # the run goes on would stop the run once it is full.
+    stderr = tempfile.TemporaryFile(mode="w+")
     proc = subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE, text=True)
-    reason = None
-    try:
-        while proc.poll() is None:
-            if copy_status(work_run, app_run) and os.path.exists(job_path):
-                os.remove(job_path)
-            if time.time() - started > args.time_limit_min * 60:
-                reason = f"RuntimeError: The run took longer than {args.time_limit_min:g} min and was stopped."
-                subprocess.run(["systemctl", "--user", "stop", f"{unit}.scope"], check=False)
-                proc.wait()
-                break
-            heartbeat(runs, job_id, since)
-            time.sleep(POLL_S)
-    except KeyboardInterrupt:
-        subprocess.run(["systemctl", "--user", "stop", f"{unit}.scope"], check=False)
-        proc.wait()
-        os.makedirs(work_run, exist_ok=True)
-        mark_failed(work_run, "RuntimeError: The run was cut off (the model runner stopped).")
-        finish(work_run, app_run)
-        if os.path.exists(job_path):
-            os.remove(job_path)
-        raise
-    stderr = proc.stderr.read().strip() if proc.stderr else ""
-    status = read_json(f"{work_run}/status.json")
-    if not os.path.exists(work_run):
+                            stderr=stderr, text=True)
+    return Run(job_id, job_path, app_run, work_run, unit, proc, stderr)
+
+
+def check_run(args, run: Run) -> bool:
+    """Follow a run: copy its status, stop it at the time limit. True once
+    it has ended (and its results are copied)."""
+    if run.proc.poll() is None:
+        if copy_status(run.work_run, run.app_run) and os.path.exists(run.job_path):
+            os.remove(run.job_path)
+        if time.time() - run.started <= args.time_limit_min * 60:
+            return False
+        run.stop_scope()
+        end_run(run, f"RuntimeError: The run took longer than {args.time_limit_min:g} min and was stopped.")
+        return True
+    end_run(run, None)
+    return True
+
+
+def end_run(run: Run, reason: str | None) -> None:
+    """After run_model.py ended: mark it failed if it didn't say how it
+    ended, copy results and status to the app folder, remove the job."""
+    run.stderr.seek(0)
+    stderr = run.stderr.read().strip()
+    run.stderr.close()
+    status = read_json(f"{run.work_run}/status.json")
+    if not os.path.exists(run.work_run):
         # run_model.py never got as far as making its folder.
-        os.makedirs(work_run)
-        mark_failed(work_run, f"RuntimeError: The model did not start. {stderr[-300:]}")
+        os.makedirs(run.work_run)
+        mark_failed(run.work_run, f"RuntimeError: The model did not start. {stderr[-300:]}")
     elif reason or not status or status.get("state") == "running":
-        mark_failed(work_run, reason or (
-            f"RuntimeError: The run stopped without finishing (exit code {proc.returncode}; "
+        mark_failed(run.work_run, reason or (
+            f"RuntimeError: The run stopped without finishing (exit code {run.proc.returncode}; "
             f"it may have run out of memory)."))
     try:
-        finish(work_run, app_run)
+        finish(run.work_run, run.app_run)
     except OSError as e:
-        mark_failed(work_run, f"RuntimeError: Copying the results for the app failed ({e}).")
-        finish(work_run, app_run)
-    if os.path.exists(job_path):
-        os.remove(job_path)
-    final = read_json(f"{app_run}/status.json") or {}
-    log(f"{job_id}: {final.get('state')} in {time.time() - started:.0f} s"
+        mark_failed(run.work_run, f"RuntimeError: Copying the results for the app failed ({e}).")
+        finish(run.work_run, run.app_run)
+    if os.path.exists(run.job_path):
+        os.remove(run.job_path)
+    final = read_json(f"{run.app_run}/status.json") or {}
+    log(f"{run.job_id}: {final.get('state')} in {time.time() - run.started:.0f} s"
         + (f" ({final.get('error')})" if final.get("state") == "failed" else ""))
+
+
+def stop_run(run: Run) -> None:
+    """Stop a run because the runner is stopping."""
+    run.stop_scope()
+    os.makedirs(run.work_run, exist_ok=True)
+    mark_failed(run.work_run, "RuntimeError: The run was cut off (the model runner stopped).")
+    finish(run.work_run, run.app_run)
+    if os.path.exists(run.job_path):
+        os.remove(run.job_path)
+    log(f"{run.job_id}: cut off")
 
 
 def stop_on_signal(signum, frame):
@@ -264,7 +306,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--runs", default=RUNS_DIR, help=f"app folder (default {RUNS_DIR})")
     p.add_argument("--work", default=WORK_DIR, help=f"work folder (default {WORK_DIR})")
-    p.add_argument("--memory-max", default="12G", help="memory cap per run (default 12G)")
+    p.add_argument("--parallel", type=int, default=2, help="runs at once (default 2)")
+    p.add_argument("--memory-max", default="6G", help="memory cap per run (default 6G)")
     p.add_argument("--workers", type=int, default=12, help="run_model.py workers (default 12)")
     p.add_argument("--time-limit-min", type=float, default=30, help="stop a run after this long (default 30)")
     args = p.parse_args()
@@ -276,14 +319,26 @@ def main() -> None:
             sys.exit(f"{folder} does not exist. Make it first (see pipeline/README.md).")
     since = now()
     fix_interrupted(runs)
-    log(f"Waiting for jobs in {queue}")
-    while True:
-        heartbeat(runs, None, since)
-        job_file = oldest_job(queue)
-        if job_file:
-            run_job(args, runs, work, job_file, since)
-        else:
+    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once)")
+    active: dict[str, Run] = {}
+    try:
+        while True:
+            for job_id, run in list(active.items()):
+                if check_run(args, run):
+                    del active[job_id]
+            while len(active) < args.parallel:
+                job_file = oldest_job(queue, active)
+                if not job_file:
+                    break
+                run = start_job(args, runs, work, job_file)
+                if run:
+                    active[run.job_id] = run
+            heartbeat(runs, list(active), args.parallel, since)
             time.sleep(POLL_S)
+    except KeyboardInterrupt:
+        for run in active.values():
+            stop_run(run)
+        raise
 
 
 if __name__ == "__main__":
