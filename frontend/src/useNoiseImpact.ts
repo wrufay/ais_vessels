@@ -250,8 +250,10 @@ export const DEFAULT_DEPTH_MIN = -40;
 export const DEFAULT_DEPTH_MAX = -0.01;
 // Mitigation slider starts in the middle of the system's ranges.
 const DEFAULT_MITIGATION_LEVEL = 0.5;
-// How often a model run's progress is checked.
+// How often a model run's progress is checked, and how often its time
+// shown in the Run area goes up.
 const MODEL_RUN_POLL_MS = 3000;
+const MODEL_RUN_CLOCK_MS = 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -617,10 +619,13 @@ export function useNoiseImpact(apiBase: string) {
         throw new Error(body?.detail || `Model run request failed (${res.status})`);
       }
       run = await res.json();
+      let checked = Date.now();
       while (run && (run.state === "queued" || run.state === "running")) {
         setRunProgress(modelRunProgress(run, Date.now() - started));
         setModelRun(run);
-        await sleep(MODEL_RUN_POLL_MS);
+        await sleep(MODEL_RUN_CLOCK_MS);
+        if (Date.now() - checked < MODEL_RUN_POLL_MS) continue;
+        checked = Date.now();
         const r = await fetch(`${apiBase}/api/noise-impact/model-run?${query}`);
         if (r.ok) run = await r.json();
       }
