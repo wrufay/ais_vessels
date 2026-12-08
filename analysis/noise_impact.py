@@ -538,6 +538,7 @@ def export_impact(
     mitigation: dict | None = None,
     peak_spl_formula: dict | None = None,
     sel_strike_formula: dict | None = None,
+    show_without: list[tuple[str, str, str]] | None = None,
 ) -> tuple[str, bytes]:
     """Same run as compute_impact, saved with the package's own
     export_hazard_zones in one of EXPORT_FORMATS, returned as (zip
@@ -557,7 +558,10 @@ def export_impact(
     is worked out as in compute_impact and the README gives the formula.
 
     With fmt PICTURE_FORMAT it returns (png filename, png bytes) instead:
-    a map picture of the same zones (see _impact_picture), no zip.
+    a map picture of the same zones (see _impact_picture), no zip. With
+    mitigation, the picture also has the "without mitigation" zones listed
+    in show_without, as (hearing group, impact, metric) -- the ones the
+    user has shown on the map -- from the same run with no mitigation.
     """
     if fmt != PICTURE_FORMAT and fmt not in EXPORT_FORMATS:
         raise ValueError(f"Unknown export format: {fmt}")
@@ -579,8 +583,26 @@ def export_impact(
         for ct in _validate_custom(custom_thresholds or [])
     }
 
+    without = None
+    if fmt == PICTURE_FORMAT and mit and show_without:
+        result0, _, _ = _run_model(
+            scenario, hearing_groups, impact_types, metrics, depth_range, spl_peak,
+            sel_single_strike, n_strikes_per_pile, n_piles, assessment_period_hours,
+            pairs, custom_thresholds, None,
+        )
+        wanted = {tuple(k) for k in show_without}
+        keep0 = [
+            i for i, th in enumerate(result0["df_th"].itertuples())
+            if (str(th.HearingGroup), str(th.Impact), str(th.Metric)) in wanted
+            and _zone_exceeded(result0["zone_data"][i])
+        ]
+        without = {
+            "zone_data": [result0["zone_data"][i] for i in keep0],
+            "df_th": result0["df_th"].iloc[keep0].reset_index(drop=True),
+        }
+
     keep = [i for i, zone in enumerate(result["zone_data"]) if _zone_exceeded(zone)]
-    if not keep:
+    if not keep and not (without and without["zone_data"]):
         raise ValueError("No threshold was exceeded, so there are no zones to export.")
     zone_data = [result["zone_data"][i] for i in keep]
     # reset_index: the package pairs zones with threshold rows by DataFrame
@@ -593,7 +615,7 @@ def export_impact(
                           f"_{abs(s['lon']):.3f}{'E' if s['lon'] >= 0 else 'W'}")
     name = f"noise-impact_{place.replace(' ', '-')}_{date.today().isoformat()}"
     if fmt == PICTURE_FORMAT:
-        png = _impact_picture(result, tl_model_params, noise_level_params, depth_range)
+        png = _impact_picture(result, tl_model_params, noise_level_params, depth_range, without)
         return f"{name}_map.png", png
 
     format_name, ext = EXPORT_FORMATS[fmt]
@@ -798,7 +820,11 @@ def _run_custom(custom, tl_model_params, noise_level_params, depth_range) -> dic
     return {"zone_data": result["zone_data"], "df_th": df_th, "ds_noisefield": result["ds_noisefield"]}
 
 
-def _impact_picture(result, tl_model_params, noise_level_params, depth_range) -> bytes:
+# Line colour of the "without mitigation" zones in the map picture
+WITHOUT_ZONE_COLOUR = (0.55, 0.55, 0.55)
+
+
+def _impact_picture(result, tl_model_params, noise_level_params, depth_range, without=None) -> bytes:
     """The package's map figure for a _run_model result, as PNG bytes.
 
     show_dual_metrics=True draws every exceeded zone, as the app lists
@@ -814,8 +840,20 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
     the plain text CUSTOM_IMPACT, which has none, so the package would
     crash on it. Custom zones get a solid line. The colours are passed in
     too (_zone_colours), since the package's own run out after 10 hearing
-    groups."""
+    groups.
+
+    `without` ({"zone_data", "df_th"}, or None) are "without mitigation"
+    zones to draw as well: grey, with their own line styles, and
+    "(no mitigation)" after the hearing group in the legend."""
     zones = result["zone_data"]
+    df_th = result["df_th"]
+    colours = _zone_colours(df_th)
+    if without and without["zone_data"]:
+        df_without = without["df_th"].copy()
+        df_without["HearingGroup"] = [f"{g} (no mitigation)" for g in df_without["HearingGroup"]]
+        zones = zones + without["zone_data"]
+        df_th = pd.concat([df_th, df_without], ignore_index=True)
+        colours = colours + [WITHOUT_ZONE_COLOUR] * len(df_without)
     exceeded = [z for z in zones if _zone_exceeded(z)]
     extents, scalebar_km = _picture_extents(exceeded, tl_model_params.src_lon, tl_model_params.src_lat)
     plot_params = PlotParams(
@@ -824,9 +862,9 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
         scalebar_length_km=scalebar_km,
         zone_linestyle_override=[
             impact.linestyle if isinstance(impact, Impact) else "-"
-            for impact in result["df_th"]["Impact"]
+            for impact in df_th["Impact"]
         ],
-        zone_edgecolor_override=_zone_colours(result["df_th"]),
+        zone_edgecolor_override=colours,
     )
     exposure_params = ExposureAssessmentParams(depth_range=depth_range, show_dual_metrics=True)
     buf = io.BytesIO()
@@ -834,7 +872,7 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
         fig = None
         try:
             fig, _ax = create_impact_figure(
-                result["ds_noisefield"], zones, result["df_th"], exposure_params,
+                result["ds_noisefield"], zones, df_th, exposure_params,
                 tl_model_params, noise_level_params, plot_params,
             )
             _npnm_core.export_impact_figure(fig, buf)

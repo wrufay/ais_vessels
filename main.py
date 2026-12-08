@@ -771,6 +771,9 @@ class NoiseImpactExportRequest(NoiseImpactRequest):
     # keys of analysis/noise_impact.py's EXPORT_FORMATS, or its
     # PICTURE_FORMAT ("png", a map picture)
     format: Literal["shp", "gpkg", "png"] = "shp"
+    # (hearing group, impact, metric) of the zones whose "without
+    # mitigation" shape is shown on the map -- drawn in the map picture too
+    show_without: list[tuple[str, str, str]] = []
 
 
 # returns the same run's exceeded impact zones as a zipped Shapefile or GeoPackage download,
@@ -796,6 +799,7 @@ def post_noise_impact_export(req: NoiseImpactExportRequest):
             peak_spl_formula=req.peak_spl_formula.model_dump() if req.peak_spl_formula else None,
             sel_strike_formula=req.sel_strike_formula.model_dump() if req.sel_strike_formula else None,
             fmt=req.format,
+            show_without=req.show_without,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

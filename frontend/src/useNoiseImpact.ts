@@ -869,8 +869,9 @@ export function useNoiseImpact(apiBase: string) {
   // Downloads the last Run's exceeded zones as a zip (the file in the
   // chosen format + a README), built server-side by
   // ns_pile_driving_noise_mapping's export_hazard_zones, or as a map
-  // picture (.png) drawn by its create_impact_figure (see
-  // analysis/noise_impact.py's export_impact).
+  // picture (.png) drawn by its create_impact_figure, with any "without
+  // mitigation" shapes shown on the map (see analysis/noise_impact.py's
+  // export_impact).
   async function handleExport(format: ExportFormat) {
     if (!lastRunRequest || exporting) return;
     setExporting(true);
@@ -879,7 +880,16 @@ export function useNoiseImpact(apiBase: string) {
       const res = await fetch(`${apiBase}/api/noise-impact/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...lastRunRequest, format }),
+        body: JSON.stringify({
+          ...lastRunRequest,
+          format,
+          // the map picture also draws the "without mitigation" shapes
+          // shown on the map (the zip downloads ignore this)
+          show_without:
+            result?.zones
+              .filter((z) => visibleWithoutKeys.has(zoneKey(z)))
+              .map((z) => [z.hearing_group, z.impact, z.metric]) ?? [],
+        }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);

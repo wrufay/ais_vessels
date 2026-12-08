@@ -347,7 +347,10 @@ function ImpactsPanel({
                           {exportFormat === "png"
                             ? "Downloads a map picture with the zones."
                             : "Downloads a .zip with the zones and a README describing the scenario."}
-                          {result.mitigation && " Zones with mitigation only."}
+                          {result.mitigation &&
+                            (exportFormat === "png"
+                              ? " Shown “without” zones are included."
+                              : " Zones with mitigation only.")}
                         </div>
                         {exportError && (
                           <div className="px-3 py-2 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-600 dark:text-red-400">
