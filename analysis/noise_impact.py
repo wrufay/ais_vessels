@@ -21,6 +21,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import geopandas as gpd  # type: ignore
+import matplotlib  # type: ignore
+matplotlib.use("Agg")  # no screen on the server; set before the package imports pyplot
+import matplotlib.pyplot as plt  # type: ignore
 import numpy as np  # type: ignore
 import openpyxl  # type: ignore
 import pandas as pd  # type: ignore
@@ -35,12 +38,13 @@ NOISE_IMPACT_CODE_DIR = os.environ.get(
 sys.path.insert(0, NOISE_IMPACT_CODE_DIR)
 
 from ns_pile_driving_noise_mapping import (  # noqa: E402 # type: ignore
-    ExposureAssessmentParams, TLModelParams, NoiseLevelParams,
+    ExposureAssessmentParams, TLModelParams, NoiseLevelParams, PlotParams,
     HearingGroup, Impact, Metric,
 )
 from ns_pile_driving_noise_mapping.core import calculate_noise_impact  # noqa: E402 # type: ignore
 from ns_pile_driving_noise_mapping.enums import Reference, SourceType  # noqa: E402 # type: ignore
 from ns_pile_driving_noise_mapping.processing.auditory_weighting import _compute_weights  # noqa: E402 # type: ignore
+from ns_pile_driving_noise_mapping.visualization.mapping import create_impact_figure  # noqa: E402 # type: ignore
 import ns_pile_driving_noise_mapping.core as _npnm_core  # noqa: E402 # type: ignore
 
 
@@ -506,6 +510,16 @@ EXPORT_FORMATS = {
     "gpkg": ("GeoPackage", ".gpkg"),
 }
 
+# The map picture download (export_impact with fmt PICTURE_FORMAT): the
+# package's own figure (create_impact_figure), saved as a PNG. Its wind
+# energy area outlines come from this folder (a mount in docker-compose);
+# its coastline files come from CARTOPY_DATA_DIR (see DEVELOPMENT.md).
+PICTURE_FORMAT = "png"
+WEA_SHAPEFILE_DIR = os.environ.get("WEA_SHAPEFILE_DIR", "/home/shared/WEA_shapefiles")
+# matplotlib's pyplot keeps its figures in shared state that isn't safe
+# across threads, and FastAPI runs requests in a thread pool.
+_picture_lock = threading.Lock()
+
 
 def export_impact(
     scenario: dict,
@@ -541,10 +555,14 @@ def export_impact(
     "without" ones the app also shows); the README names the system and
     its reductions. With peak_spl_formula or sel_strike_formula, the level
     is worked out as in compute_impact and the README gives the formula.
+
+    With fmt PICTURE_FORMAT it returns (png filename, png bytes) instead:
+    a map picture of the same zones (see _impact_picture), no zip.
     """
-    if fmt not in EXPORT_FORMATS:
+    if fmt != PICTURE_FORMAT and fmt not in EXPORT_FORMATS:
         raise ValueError(f"Unknown export format: {fmt}")
-    format_name, ext = EXPORT_FORMATS[fmt]
+    if fmt == PICTURE_FORMAT and custom_thresholds:
+        raise ValueError("The map picture can't show custom thresholds yet.")
     mit = _validate_mitigation(mitigation)
     peak_formula = _validate_source_formula(peak_spl_formula, PEAK_SPL_FORMULAS, "peak SPL")
     sel_formula = _validate_source_formula(sel_strike_formula, SEL_STRIKE_FORMULAS, "SEL")
@@ -576,6 +594,11 @@ def export_impact(
     place = (s["name"] or f"{abs(s['lat']):.3f}{'N' if s['lat'] >= 0 else 'S'}"
                           f"_{abs(s['lon']):.3f}{'E' if s['lon'] >= 0 else 'W'}")
     name = f"noise-impact_{place.replace(' ', '-')}_{date.today().isoformat()}"
+    if fmt == PICTURE_FORMAT:
+        png = _impact_picture(result, tl_model_params, noise_level_params, depth_range)
+        return f"{name}_map.png", png
+
+    format_name, ext = EXPORT_FORMATS[fmt]
     with tempfile.TemporaryDirectory() as tmp:
         out_path = os.path.join(tmp, f"{name}{ext}")
         _npnm_core.export_hazard_zones(zone_data, df_th, out_path)
@@ -664,6 +687,9 @@ def _run_model(
     result = {
         "zone_data": [zone for part in parts for zone in part["zone_data"]],
         "df_th": pd.concat([part["df_th"] for part in parts], ignore_index=True),
+        # the noise field for the map picture -- the same for every part,
+        # since they share the scenario and source levels
+        "ds_noisefield": parts[0].get("ds_noisefield"),
     }
     return result, tl_model_params, noise_level_params
 
@@ -772,6 +798,59 @@ def _run_custom(custom, tl_model_params, noise_level_params, depth_range) -> dic
     df_th["HearingGroup"] = [ct["name"] for ct in custom]
     df_th["Impact"] = CUSTOM_IMPACT
     return {"zone_data": result["zone_data"], "df_th": df_th}
+
+
+def _impact_picture(result, tl_model_params, noise_level_params, depth_range) -> bytes:
+    """The package's map figure for a _run_model result, as PNG bytes.
+
+    show_dual_metrics=True draws every exceeded zone, as the app lists
+    them (by default the package draws only the bigger of a peak and a
+    cumulative zone for the same hearing group and impact). The map is
+    zoomed to the zones (_picture_extents), since the whole model area is
+    many times bigger. The figure is closed after saving, or pyplot keeps
+    every one in memory."""
+    zones = result["zone_data"]
+    exceeded = [z for z in zones if _zone_exceeded(z)]
+    extents, scalebar_km = _picture_extents(exceeded, tl_model_params.src_lon, tl_model_params.src_lat)
+    plot_params = PlotParams(
+        wea_shapefile_path=Path(WEA_SHAPEFILE_DIR),
+        map_extents=extents,
+        scalebar_length_km=scalebar_km,
+    )
+    exposure_params = ExposureAssessmentParams(depth_range=depth_range, show_dual_metrics=True)
+    buf = io.BytesIO()
+    with _picture_lock:
+        fig = None
+        try:
+            fig, _ax = create_impact_figure(
+                result["ds_noisefield"], zones, result["df_th"], exposure_params,
+                tl_model_params, noise_level_params, plot_params,
+            )
+            _npnm_core.export_impact_figure(fig, buf)
+        finally:
+            if fig is not None:
+                plt.close(fig)
+    return buf.getvalue()
+
+
+def _picture_extents(zones, src_lon: float, src_lat: float) -> tuple[dict, float]:
+    """A square map box around the zones and the pile, with a 30% margin
+    on each side (at least 1.5 km from the centre to the edge), as the
+    package's map_extents, plus a round scale bar length about a fifth of
+    the box width."""
+    lons = np.concatenate([np.asarray(z["Longitude"], dtype=float) for z in zones] + [[src_lon]])
+    lats = np.concatenate([np.asarray(z["Latitude"], dtype=float) for z in zones] + [[src_lat]])
+    km_per_deg_lat = 111.2
+    clat, clon = (lats.max() + lats.min()) / 2, (lons.max() + lons.min()) / 2
+    km_per_deg_lon = km_per_deg_lat * math.cos(math.radians(clat))
+    span_km = max((lats.max() - lats.min()) * km_per_deg_lat,
+                  (lons.max() - lons.min()) * km_per_deg_lon)
+    half_km = max(span_km / 2 * 1.6, 1.5)
+    dlat, dlon = half_km / km_per_deg_lat, half_km / km_per_deg_lon
+    extents = {"lon_min": clon - dlon, "lon_max": clon + dlon,
+               "lat_min": clat - dlat, "lat_max": clat + dlat}
+    scalebar_km = max([v for v in (0.5, 1, 2, 5, 10, 20, 50, 100) if v <= 2 * half_km / 5] or [0.5])
+    return extents, scalebar_km
 
 
 def _zone_exceeded(zone) -> bool:

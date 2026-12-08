@@ -768,11 +768,13 @@ def post_noise_impact_compute(req: NoiseImpactRequest):
 
 
 class NoiseImpactExportRequest(NoiseImpactRequest):
-    # keys of analysis/noise_impact.py's EXPORT_FORMATS
-    format: Literal["shp", "gpkg"] = "shp"
+    # keys of analysis/noise_impact.py's EXPORT_FORMATS, or its
+    # PICTURE_FORMAT ("png", a map picture)
+    format: Literal["shp", "gpkg", "png"] = "shp"
 
 
-# returns the same run's exceeded impact zones as a zipped Shapefile or GeoPackage download.
+# returns the same run's exceeded impact zones as a zipped Shapefile or GeoPackage download,
+# or as a map picture (.png).
 # used by useNoiseImpact.ts's handleExport, with the last Run's exact request body + format.
 @app.post("/api/noise-impact/export")
 def post_noise_impact_export(req: NoiseImpactExportRequest):
@@ -801,7 +803,7 @@ def post_noise_impact_export(req: NoiseImpactExportRequest):
         raise HTTPException(status_code=500, detail=str(e))
     return Response(
         content=data,
-        media_type="application/zip",
+        media_type="image/png" if filename.endswith(".png") else "application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

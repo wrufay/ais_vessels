@@ -16,6 +16,10 @@ is identical regardless of which backend is running.
 - **`noise_impact.py`** — wraps the `ns_pile_driving_noise_mapping` package
   to compute pile-driving noise-impact zones per scenario/hearing-group/
   impact-type/metric. Needs the real package (`noise_impact_code/`).
+  Its downloads are the zones as a zipped Shapefile or GeoPackage, or a
+  map picture (.png) drawn by the package's `create_impact_figure`, which
+  needs `/home/shared/natural_earth` and `/home/shared/WEA_shapefiles`
+  (see `DEVELOPMENT.md`).
 - **`sound_model.py`** — the scenario (pile location, date, source depth,
   frequency): its limits, and finding, requesting and reading the sound
   propagation model run each scenario needs. Runs are made by
