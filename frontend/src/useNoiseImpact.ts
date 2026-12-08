@@ -193,10 +193,12 @@ export function levelFromFormula(
   return Math.round(db * 10) / 10;
 }
 
-// Download formats -- keys of analysis/noise_impact.py's EXPORT_FORMATS.
+// Download formats -- keys of analysis/noise_impact.py's EXPORT_FORMATS
+// (zipped zones), plus its PICTURE_FORMAT "png" (a map picture).
 export const EXPORT_FORMATS = [
   { value: "shp", label: "Shapefile (.shp)" },
   { value: "gpkg", label: "GeoPackage (.gpkg)" },
+  { value: "png", label: "Map picture (.png)" },
 ] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
 
@@ -866,7 +868,8 @@ export function useNoiseImpact(apiBase: string) {
 
   // Downloads the last Run's exceeded zones as a zip (the file in the
   // chosen format + a README), built server-side by
-  // ns_pile_driving_noise_mapping's export_hazard_zones (see
+  // ns_pile_driving_noise_mapping's export_hazard_zones, or as a map
+  // picture (.png) drawn by its create_impact_figure (see
   // analysis/noise_impact.py's export_impact).
   async function handleExport(format: ExportFormat) {
     if (!lastRunRequest || exporting) return;

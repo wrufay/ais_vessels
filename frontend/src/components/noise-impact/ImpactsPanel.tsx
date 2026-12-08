@@ -336,11 +336,17 @@ function ImpactsPanel({
                             disabled={exporting}
                             className="px-2.5 py-1 rounded-md bg-[#3d5a80] text-white text-[11px] hover:bg-[#2e4460] active:bg-slate-500 shadow-sm active:scale-95 transition disabled:opacity-60 disabled:cursor-wait"
                           >
-                            {exporting ? "Preparing…" : "Download zones"}
+                            {exporting
+                              ? "Preparing…"
+                              : exportFormat === "png"
+                                ? "Download picture"
+                                : "Download zones"}
                           </button>
                         </div>
                         <div className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-                          Downloads a .zip with the zones and a README describing the scenario.
+                          {exportFormat === "png"
+                            ? "Downloads a map picture with the zones."
+                            : "Downloads a .zip with the zones and a README describing the scenario."}
                           {result.mitigation && " Zones with mitigation only."}
                         </div>
                         {exportError && (
