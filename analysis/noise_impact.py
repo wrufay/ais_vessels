@@ -561,8 +561,6 @@ def export_impact(
     """
     if fmt != PICTURE_FORMAT and fmt not in EXPORT_FORMATS:
         raise ValueError(f"Unknown export format: {fmt}")
-    if fmt == PICTURE_FORMAT and custom_thresholds:
-        raise ValueError("The map picture can't show custom thresholds yet.")
     mit = _validate_mitigation(mitigation)
     peak_formula = _validate_source_formula(peak_spl_formula, PEAK_SPL_FORMULAS, "peak SPL")
     sel_formula = _validate_source_formula(sel_strike_formula, SEL_STRIKE_FORMULAS, "SEL")
@@ -797,7 +795,7 @@ def _run_custom(custom, tl_model_params, noise_level_params, depth_range) -> dic
     df_th = df_th.copy()
     df_th["HearingGroup"] = [ct["name"] for ct in custom]
     df_th["Impact"] = CUSTOM_IMPACT
-    return {"zone_data": result["zone_data"], "df_th": df_th}
+    return {"zone_data": result["zone_data"], "df_th": df_th, "ds_noisefield": result["ds_noisefield"]}
 
 
 def _impact_picture(result, tl_model_params, noise_level_params, depth_range) -> bytes:
@@ -808,7 +806,13 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
     cumulative zone for the same hearing group and impact). The map is
     zoomed to the zones (_picture_extents), since the whole model area is
     many times bigger. The figure is closed after saving, or pyplot keeps
-    every one in memory."""
+    every one in memory.
+
+    The line styles are passed in (zone_linestyle_override), one per
+    df_th row: the package takes each zone's style from its Impact enum
+    (TTS dotted, AUD INJ dashed, ...), but a custom threshold's Impact is
+    the plain text CUSTOM_IMPACT, which has none, so the package would
+    crash on it. Custom zones get a solid line."""
     zones = result["zone_data"]
     exceeded = [z for z in zones if _zone_exceeded(z)]
     extents, scalebar_km = _picture_extents(exceeded, tl_model_params.src_lon, tl_model_params.src_lat)
@@ -816,6 +820,10 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
         wea_shapefile_path=Path(WEA_SHAPEFILE_DIR),
         map_extents=extents,
         scalebar_length_km=scalebar_km,
+        zone_linestyle_override=[
+            impact.linestyle if isinstance(impact, Impact) else "-"
+            for impact in result["df_th"]["Impact"]
+        ],
     )
     exposure_params = ExposureAssessmentParams(depth_range=depth_range, show_dual_metrics=True)
     buf = io.BytesIO()
