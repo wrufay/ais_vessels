@@ -26,6 +26,10 @@ services:
 
       # the preview is for testing, so it saves no usage counts (Admin > Usage)
       - USAGE_SITE=preview
+
+      # map picture download (noise impact): cartopy reads its coastline
+      # files from this folder (mounted below) instead of downloading them
+      - CARTOPY_DATA_DIR=/home/shared/natural_earth
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -41,6 +45,11 @@ services:
       # Ocean basemap fill tiles (pipeline/make_bathymetry_tiles.py), kept in
       # the live folder and read from there
       - /home/shared/vessel-tracks/pipeline/bathy_tiles:/app/pipeline/bathy_tiles:ro
+      # coastline/land files for the noise impact map picture (Natural
+      # Earth 10m, downloaded once; see CARTOPY_DATA_DIR above)
+      - /home/shared/natural_earth:/home/shared/natural_earth:ro
+      # wind energy area outlines drawn on the noise impact map picture
+      - /home/shared/WEA_shapefiles:/home/shared/WEA_shapefiles:ro
     restart: unless-stopped
 
   frontend:

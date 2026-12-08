@@ -47,6 +47,13 @@ this next — human or AI. For setup/run instructions, see [README.md](README.md
   `pipeline/sound_model_runner.py` must be running on the host to do it
   (see `pipeline/README.md`). Without it, settings that were run before
   still work, and new ones say "Model runner is off".
+- **The noise impact map picture needs two shared folders.** The backend
+  mounts `/home/shared/natural_earth` (coastline and land files, Natural
+  Earth 10m, downloaded once) and `/home/shared/WEA_shapefiles` (wind
+  energy area outlines). `CARTOPY_DATA_DIR` points cartopy at the first
+  one; without it, cartopy tries to download those files from the
+  internet the first time it draws a map. Both folders must exist before
+  the backend starts.
 - **The `ais` database is canonical.** `ais_v2` was a temporary database
   created for a one-time vessel static-info backfill (June 2026); its data
   has since been merged into `ais`. Don't point anything at `ais_v2`.

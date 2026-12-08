@@ -32,6 +32,10 @@ services:
 
       # only the live site saves usage counts (Admin > Usage)
       - USAGE_SITE=live
+
+      # map picture download (noise impact): cartopy reads its coastline
+      # files from this folder (mounted below) instead of downloading them
+      - CARTOPY_DATA_DIR=/home/shared/natural_earth
     volumes:
       # locally converted noise GeoTIFFs (see pipeline/noise_to_geotiff.py)
       - ./pipeline/noise_data:/app/pipeline/noise_data:ro
@@ -50,6 +54,11 @@ services:
       # Ocean basemap fill tiles (pipeline/make_bathymetry_tiles.py), kept in
       # the live folder
       - ./pipeline/bathy_tiles:/app/pipeline/bathy_tiles:ro
+      # coastline/land files for the noise impact map picture (Natural
+      # Earth 10m, downloaded once; see CARTOPY_DATA_DIR above)
+      - /home/shared/natural_earth:/home/shared/natural_earth:ro
+      # wind energy area outlines drawn on the noise impact map picture
+      - /home/shared/WEA_shapefiles:/home/shared/WEA_shapefiles:ro
     depends_on:
       db:
         condition: service_healthy
