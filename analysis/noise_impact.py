@@ -812,7 +812,9 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
     df_th row: the package takes each zone's style from its Impact enum
     (TTS dotted, AUD INJ dashed, ...), but a custom threshold's Impact is
     the plain text CUSTOM_IMPACT, which has none, so the package would
-    crash on it. Custom zones get a solid line."""
+    crash on it. Custom zones get a solid line. The colours are passed in
+    too (_zone_colours), since the package's own run out after 10 hearing
+    groups."""
     zones = result["zone_data"]
     exceeded = [z for z in zones if _zone_exceeded(z)]
     extents, scalebar_km = _picture_extents(exceeded, tl_model_params.src_lon, tl_model_params.src_lat)
@@ -824,6 +826,7 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
             impact.linestyle if isinstance(impact, Impact) else "-"
             for impact in result["df_th"]["Impact"]
         ],
+        zone_edgecolor_override=_zone_colours(result["df_th"]),
     )
     exposure_params = ExposureAssessmentParams(depth_range=depth_range, show_dual_metrics=True)
     buf = io.BytesIO()
@@ -839,6 +842,28 @@ def _impact_picture(result, tl_model_params, noise_level_params, depth_range) ->
             if fig is not None:
                 plt.close(fig)
     return buf.getvalue()
+
+
+def _zone_colours(df_th) -> list:
+    """One line colour per df_th row for the map picture, picked as the
+    package picks them (plot_impact_zones): each hearing group gets a pair
+    of shades, dark for its first metric and light for its second, in the
+    order the groups and metrics first appear. The package has 10 pairs
+    (matplotlib's tab20), so an 11th group -- e.g. all 9 workbook groups
+    plus 2 custom thresholds, whose names count as groups -- crashed it.
+    The first 10 groups keep the package's exact colours; more get pairs
+    from tab20b and tab20c (a dark and a mid shade of each of their 4-shade
+    groups), and after 20 groups the colours repeat."""
+    pairs = [plt.colormaps["tab20"].colors[i:i + 2] for i in range(0, 20, 2)]
+    for name in ("tab20b", "tab20c"):
+        colors = plt.colormaps[name].colors
+        pairs += [(colors[i], colors[i + 2]) for i in range(0, 20, 4)]
+    group_index = {g: i for i, g in enumerate(df_th["HearingGroup"].unique())}
+    metric_index = {m: i for i, m in enumerate(df_th["Metric"].unique())}
+    return [
+        pairs[group_index[g] % len(pairs)][metric_index[m] % 2]
+        for g, m in zip(df_th["HearingGroup"], df_th["Metric"])
+    ]
 
 
 def _picture_extents(zones, src_lon: float, src_lat: float) -> tuple[dict, float]:
