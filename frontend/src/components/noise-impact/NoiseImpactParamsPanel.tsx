@@ -1480,11 +1480,7 @@ function ScenarioTab({
           className={smallInputClass}
         />
       </label>
-      {problems.date ? (
-        <FieldError message={problems.date} />
-      ) : (
-        <span className="text-[11px] text-[#7c8ca2] -mt-2">Ocean data: January 2022 only.</span>
-      )}
+      {problems.date && <FieldError message={problems.date} />}
 
       <div className={`${sectionTitleClass} mt-1`}>Sound source</div>
       <div className="flex gap-2">
