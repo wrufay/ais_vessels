@@ -242,16 +242,26 @@ def main():
 
     total_positions = 0
     for path in dynamic_files:
-        print(f"=== {os.path.basename(path)} ===")
-        total_positions += ingest_dynamic_file(conn, path)
+        total_positions += ingest_or_skip(ingest_dynamic_file, conn, path)
 
     total_vessels = 0
     for path in static_files:
-        print(f"=== {os.path.basename(path)} ===")
-        total_vessels += ingest_static_file(conn, path)
+        total_vessels += ingest_or_skip(ingest_static_file, conn, path)
 
     conn.close()
-    print(f"\nDone. {total_positions:,} new positions, {total_vessels:,} vessels upserted.")
+    # one line per run (cron appends every run to the same log)
+    print(f"{datetime.now():%Y-%m-%d %H:%M} Done. {total_positions:,} new positions, {total_vessels:,} vessels upserted.")
+
+
+# A file CCG's decoder hasn't finished (or left half-written) can't be opened
+# ("NetCDF: HDF error"). Skip it for this run instead of stopping, so the files
+# after it still load; it is not marked as loaded, so the next run tries again.
+def ingest_or_skip(ingest, conn, path: str) -> int:
+    try:
+        return ingest(conn, path)
+    except (OSError, RuntimeError) as e:
+        print(f"  [{os.path.basename(path)}] skipped, can't be read yet: {e}")
+        return 0
 
 
 if __name__ == "__main__":
