@@ -48,7 +48,7 @@ from plots import plot_vessel_types, plot_speed_overall, plot_vessel_density, re
 from noise import render_noise_overlay, noise_range, NOISE_DATA_DIR, combo_dirname, parse_combo_dirname  # noqa: E402 # type: ignore
 from bathymetry import depth_at, tile_path as bathy_tile_path  # noqa: E402 # type: ignore
 from noise_impact import list_options as list_noise_impact_options, list_parameter_info as list_noise_impact_info, compute_impact as compute_noise_impact, export_impact as export_noise_impact, weighting_reductions  # noqa: E402 # type: ignore
-from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run  # noqa: E402 # type: ignore
+from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run, seafloor_depth as sound_model_seafloor_depth  # noqa: E402 # type: ignore
 
 # reads DATABASE_URL from environment (REQUIRED)
 DATABASE_URL: str = os.environ["DATABASE_URL"]
@@ -622,6 +622,19 @@ def get_noise_impact_sites():
     """The Scenario tab's ready-made sites and the limits for location,
     date, source depth and frequency (see analysis/sound_model.py)."""
     return list_scenario_options()
+
+
+# water depth (m) at a point from the sound model's own seafloor file; null = outside its data.
+# used by the Scenario tab's "Seafloor" hint and its "source at or below the seafloor" warning.
+@app.get("/api/noise-impact/seafloor")
+def get_noise_impact_seafloor(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+):
+    try:
+        return {"depth_m": sound_model_seafloor_depth(lat, lon)}
+    except FileNotFoundError:
+        raise HTTPException(status_code=503, detail="The sound model's seafloor file is not available")
 
 
 class NoiseImpactScenario(BaseModel):

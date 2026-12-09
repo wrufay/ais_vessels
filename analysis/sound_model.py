@@ -26,12 +26,27 @@ DATE_RANGE.
 import json
 import math
 import os
+import threading
 import time
 from datetime import date
+
+from scipy.io import netcdf_file  # type: ignore
+
+from bathymetry import BATHY_DIRS  # type: ignore
 
 # Under /home: the backend's snap docker can't mount /tank.
 RUNS_DIR = os.environ.get("SOUND_MODEL_RUNS_DIR", "/home/shared/soundModelRuns")
 QUEUE_DIR = os.path.join(RUNS_DIR, "queue")
+
+# The model's seafloor file (/tank/data/bathymetry/topo15_try.nc, 15 arc-
+# second grid, 113-38 W, 22.5-55.8 N), copied into the folders in
+# BATHY_DIRS because the backend can't see /tank. Not the app's own depth
+# files (analysis/bathymetry.py): those cover less, and the model never
+# uses them.
+SEAFLOOR_FILE = "topo15_try.nc"
+# run_model.py refuses points closer than this to the file's edges, so the
+# lines from the point stay inside it.
+SEAFLOOR_MARGIN_LAT, SEAFLOOR_MARGIN_LON = 1.5, 2.5
 
 # The days with ocean data (see module docstring).
 DATE_RANGE = (date(2022, 1, 1), date(2022, 1, 31))
@@ -102,6 +117,35 @@ def run_id(s: dict) -> str:
     """Folder (and job file) name for a normalized scenario."""
     return (f"{s['lat']:.{LATLON_DECIMALS}f}_{s['lon']:.{LATLON_DECIMALS}f}_"
             f"{s['date']:%Y%m%d}_{s['src_depth']}m_{s['src_freq']}Hz")
+
+
+_seafloor_lock = threading.Lock()
+_seafloor: dict | None = None
+
+
+def seafloor_depth(lat: float, lon: float) -> float | None:
+    """Water depth (m) at lat/lon as the model sees it: the nearest point
+    of its seafloor file, as run_model.py's water_depth_at does. 0 or less
+    = land. None when the model refuses the point as outside its seafloor
+    data. FileNotFoundError if the file isn't in any BATHY_DIRS folder."""
+    global _seafloor
+    with _seafloor_lock:
+        if _seafloor is None:
+            folder = next((d for d in BATHY_DIRS if os.path.isfile(os.path.join(d, SEAFLOOR_FILE))), None)
+            if folder is None:
+                raise FileNotFoundError(f"{SEAFLOOR_FILE} not found in {BATHY_DIRS}")
+            f = netcdf_file(os.path.join(folder, SEAFLOOR_FILE), "r", mmap=True)
+            _seafloor = {
+                "lat": f.variables["lat"][:].copy(),
+                "lon": f.variables["lon"][:].copy(),
+                "z": f.variables["z"],
+            }
+    lats, lons = _seafloor["lat"], _seafloor["lon"]
+    if not (lats.min() + SEAFLOOR_MARGIN_LAT <= lat <= lats.max() - SEAFLOOR_MARGIN_LAT
+            and lons.min() + SEAFLOOR_MARGIN_LON <= lon <= lons.max() - SEAFLOOR_MARGIN_LON):
+        return None
+    z = float(_seafloor["z"][abs(lats - lat).argmin(), abs(lons - lon).argmin()])
+    return None if math.isnan(z) else round(-z, 1)
 
 
 def _read_json(path: str) -> dict | None:

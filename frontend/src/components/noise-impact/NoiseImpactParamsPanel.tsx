@@ -1386,9 +1386,15 @@ function ScenarioTab({
   modelRun: NoiseImpactModelRun | null;
 }) {
   const problems = scenarioProblems(scenario, scenarioOptions);
-  const deeperThanSeafloor =
-    !problems.depth && typeof seafloorM === "number" && seafloorM > 0 && scenario.src_depth >= seafloorM;
+  const water = typeof seafloorM === "number" && seafloorM > 0 ? seafloorM : null;
+  // The model refuses a source at or below the seafloor.
+  const deeperThanSeafloor = !problems.depth && water !== null && scenario.src_depth >= water;
   const [f0, f1] = scenarioOptions?.freq_range_hz ?? [];
+  // Deepest source allowed here: above the seafloor, and within the limit.
+  const maxDepth =
+    water !== null && scenarioOptions
+      ? Math.min(scenarioOptions.src_depth_range_m[1], Math.ceil(water) - 1)
+      : null;
   return (
     <div className="flex flex-col gap-3">
       <p className="text-[11px] text-[#7c8ca2] leading-relaxed">
@@ -1425,9 +1431,11 @@ function ScenarioTab({
         <span className="text-[11px] text-[#7c8ca2]">
           {seafloorM === undefined
             ? "Seafloor: …"
-            : seafloorM === null || seafloorM <= 0
-              ? "Seafloor: no data here"
-              : `Seafloor: ${seafloorM} m`}
+            : seafloorM === null
+              ? "Seafloor: outside model data"
+              : water === null
+                ? "Seafloor: land"
+                : `Seafloor: ${Math.round(water)} m`}
         </span>
         <button
           type="button"
@@ -1478,7 +1486,7 @@ function ScenarioTab({
         <div className={`${warningBarClass} -mt-1`}>Source is at or below the seafloor here.</div>
       ) : (
         <span className="text-[11px] text-[#7c8ca2] -mt-2">
-          {typeof seafloorM === "number" && seafloorM > 0 ? `Depth up to ${seafloorM} m · ` : ""}
+          {maxDepth !== null && maxDepth >= 1 ? `Depth up to ${maxDepth} m · ` : ""}
           {f0 !== undefined ? `${f0}–${f1} Hz` : ""}
         </span>
       )}

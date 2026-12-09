@@ -367,8 +367,9 @@ export function useNoiseImpact(apiBase: string) {
   const [pickingPoint, setPickingPoint, pickingPointRef] = useStateRef(false);
   // The model run for the current inputs (null while unknown or invalid).
   const [modelRun, setModelRun] = useState<NoiseImpactModelRun | null>(null);
-  // Seafloor depth (m) at the location from the app's depth data, null
-  // over land or outside it, undefined while loading.
+  // Water depth (m) at the location from the sound model's seafloor file:
+  // 0 or less over land, null outside the model's data, undefined while
+  // loading (or if the lookup fails).
   const [seafloorM, setSeafloorM] = useState<number | null | undefined>(undefined);
   // dB each hearing group's weighting takes off at the picked frequency.
   const [weightingDb, setWeightingDb] = useState<Record<string, number>>({});
@@ -558,16 +559,17 @@ export function useNoiseImpact(apiBase: string) {
     };
   }, [apiBase, scenarioKey]);
 
-  // Seafloor depth at the location, for the Scenario tab's hint.
+  // Water depth at the location as the model sees it, for the Scenario
+  // tab's hint and its "below the seafloor" warning.
   useEffect(() => {
     setSeafloorM(undefined);
     if (!scenarioOptions) return;
     let stop = false;
     const timer = setTimeout(() => {
-      fetch(`${apiBase}/api/depth?lat=${srcLat}&lon=${srcLon}`)
+      fetch(`${apiBase}/api/noise-impact/seafloor?lat=${srcLat}&lon=${srcLon}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data: { depth_m: number | null } | null) => {
-          if (!stop) setSeafloorM(data ? data.depth_m : null);
+          if (!stop && data) setSeafloorM(data.depth_m);
         })
         .catch(() => {});
     }, 300);
