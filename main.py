@@ -48,7 +48,7 @@ from plots import plot_vessel_types, plot_speed_overall, plot_vessel_density, re
 from noise import render_noise_overlay, noise_range, NOISE_DATA_DIR, combo_dirname, parse_combo_dirname  # noqa: E402 # type: ignore
 from bathymetry import depth_at, tile_path as bathy_tile_path  # noqa: E402 # type: ignore
 from noise_impact import list_options as list_noise_impact_options, list_parameter_info as list_noise_impact_info, compute_impact as compute_noise_impact, export_impact as export_noise_impact, weighting_reductions  # noqa: E402 # type: ignore
-from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run, seafloor_depth as sound_model_seafloor_depth, list_finished_runs as list_sound_model_runs  # noqa: E402 # type: ignore
+from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run, seafloor_depth as sound_model_seafloor_depth, list_finished_runs as list_sound_model_runs, list_saved_runs as list_saved_sound_model_runs, delete_runs as delete_sound_model_runs  # noqa: E402 # type: ignore
 
 # reads DATABASE_URL from environment (REQUIRED)
 DATABASE_URL: str = os.environ["DATABASE_URL"]
@@ -913,6 +913,27 @@ def delete_feedback(req: FeedbackDeleteRequest, x_inbox_password: str | None = H
     check_inbox_password(x_inbox_password)
     rows = query("DELETE FROM feedback WHERE id = ANY(%s) RETURNING id", [req.ids])
     return {"deleted": [r["id"] for r in rows]}
+
+
+# --- SAVED SOUND MODEL RUNS (Admin page, Model runs tab) ---
+
+# every finished or failed sound model run, newest first, with the disk space it takes
+@app.get("/api/model-runs")
+def get_model_runs(x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    return list_saved_sound_model_runs()
+
+
+class ModelRunDeleteRequest(BaseModel):
+    ids: Annotated[list[str], Field(min_length=1, max_length=1000)]
+
+
+# deletes the ticked runs (both copies; see analysis/sound_model.py's delete_runs).
+# Runs that are waiting or running are skipped, so "deleted" may be shorter than "ids".
+@app.post("/api/model-runs/delete")
+def delete_model_runs(req: ModelRunDeleteRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    return {"deleted": delete_sound_model_runs(req.ids)}
 
 
 # --- USAGE ---

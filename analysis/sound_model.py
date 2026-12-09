@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import shutil
 import threading
 import time
 from datetime import date
@@ -38,6 +39,12 @@ from bathymetry import BATHY_DIRS  # type: ignore
 # Under /home: the backend's snap docker can't mount /tank.
 RUNS_DIR = os.environ.get("SOUND_MODEL_RUNS_DIR", "/home/shared/soundModelRuns")
 QUEUE_DIR = os.path.join(RUNS_DIR, "queue")
+# Written by the runner: the disk space of each run's full copy on /tank,
+# which this backend can't see (Admin page, Model runs tab).
+WORK_SIZES_FILE = os.path.join(RUNS_DIR, "work_sizes.json")
+# <run id>.delete in the queue asks the runner to delete that run's full
+# copy on /tank (the job files there end in .json).
+DELETE_SUFFIX = ".delete"
 
 # The model's seafloor file (/tank/data/bathymetry/topo15_try.nc, 15 arc-
 # second grid, 113-38 W, 22.5-55.8 N), copied into the folders in
@@ -296,6 +303,86 @@ def list_finished_runs() -> list[dict]:
         ))
     runs.sort(key=lambda r: (r["date"], r["src_depth"], r["src_freq"]))
     return runs
+
+
+def _disk_bytes(folder: str) -> int:
+    """Disk space a folder takes (as du counts it)."""
+    total = 0
+    for root, _, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def _busy_runs() -> set[str]:
+    """Run ids that are waiting or running: these can't be deleted."""
+    running, _ = _running(_runner())
+    return set(running) | set(_queued())
+
+
+def _saved_run_status(rid: str, busy: set[str]) -> dict | None:
+    """A finished or failed run's status.json; None for anything else
+    (not a run id, waiting, running, or not there)."""
+    if not _RUN_ID.match(rid) or rid in busy:
+        return None
+    status = _read_json(os.path.join(RUNS_DIR, rid, "status.json"))
+    if not status or status.get("state") not in ("done", "failed"):
+        return None
+    return status
+
+
+def list_saved_runs() -> list[dict]:
+    """Every finished or failed run, newest first, for the Admin page's
+    Model runs tab. size_bytes = the results copy here plus the full copy
+    on /tank (0 for that part until the runner has reported it)."""
+    try:
+        names = os.listdir(RUNS_DIR)
+    except OSError:
+        return []
+    busy = _busy_runs()
+    work_sizes = _read_json(WORK_SIZES_FILE) or {}
+    presets = {(round(s["lat"], LATLON_DECIMALS), round(s["lon"], LATLON_DECIMALS)): name
+               for name, s in PRESET_SITES.items()}
+    runs = []
+    for name in names:
+        status = _saved_run_status(name, busy)
+        if status is None:
+            continue
+        lat, lon, day, depth, freq = _RUN_ID.match(name).groups()
+        runs.append(dict(
+            id=name, lat=float(lat), lon=float(lon), date=f"{day[:4]}-{day[4:6]}-{day[6:]}",
+            src_depth=int(depth), src_freq=int(freq), state=status["state"],
+            made=status.get("finished") or status.get("started"),
+            size_bytes=_disk_bytes(os.path.join(RUNS_DIR, name)) + int(work_sizes.get(name) or 0),
+            preset=presets.get((float(lat), float(lon))),
+        ))
+    runs.sort(key=lambda r: r["made"] or "", reverse=True)
+    return runs
+
+
+def delete_runs(ids: list[str]) -> list[str]:
+    """Delete finished or failed runs: the results copy here at once, and
+    the full copy on /tank through the runner (a <run id>.delete file in
+    the queue). Ids that aren't a finished or failed run, or are waiting
+    or running, are skipped. Returns the ids deleted."""
+    busy = _busy_runs()
+    deleted = []
+    for rid in dict.fromkeys(ids):
+        if _saved_run_status(rid, busy) is None:
+            continue
+        # The runner's request first, so the /tank copy is never left
+        # behind without one.
+        tmp = os.path.join(QUEUE_DIR, f".{rid}{DELETE_SUFFIX}.tmp")
+        with open(tmp, "w") as f:
+            f.write("")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(QUEUE_DIR, f"{rid}{DELETE_SUFFIX}"))
+        shutil.rmtree(os.path.join(RUNS_DIR, rid))
+        deleted.append(rid)
+    return deleted
 
 
 def tl_model_values(scenario: dict) -> dict:

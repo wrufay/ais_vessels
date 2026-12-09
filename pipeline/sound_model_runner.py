@@ -40,6 +40,11 @@ How it works:
   many can run at once ("slots").
 - A job for a run that failed before (retry: true) moves the old folders
   to failed/ first.
+- Deleting runs (Admin page, Model runs tab): the backend deletes the
+  results copy itself and drops <runs>/queue/<job id>.delete. This script
+  then deletes the full run in the work folder, unless the run was made
+  again in the meantime. It also writes <runs>/work_sizes.json (disk space
+  of each full run), as the backend can't see the work folder.
 
 Only the standard library is used: run it with any python3.
 
@@ -71,6 +76,8 @@ WORK_DIR = f"{MODEL_DIR}/app_runs"
 POLL_S = 2
 # Same pattern as analysis/sound_model.py's run_id: never a path.
 JOB_ID = re.compile(r"[0-9a-zA-Z_.\-]+")
+# Same as analysis/sound_model.py's DELETE_SUFFIX.
+DELETE_SUFFIX = ".delete"
 
 
 def now() -> str:
@@ -282,6 +289,49 @@ def end_run(run: Run, reason: str | None) -> None:
         + (f" ({final.get('error')})" if final.get("state") == "failed" else ""))
 
 
+def disk_bytes(folder: str) -> int:
+    """Disk space a folder takes (as du counts it)."""
+    total = 0
+    for root, _, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def write_work_sizes(runs: str, work: str) -> None:
+    """<runs>/work_sizes.json: disk space of each full run in the work
+    folder, for the Admin page (the backend can't see the work folder)."""
+    sizes = {name: disk_bytes(f"{work}/{name}") for name in os.listdir(work)
+             if name != "failed" and os.path.isdir(f"{work}/{name}")}
+    write_json(f"{runs}/work_sizes.json", sizes)
+
+
+def do_deletes(runs: str, work: str, active) -> bool:
+    """Delete the full run for each <job id>.delete in the queue, then the
+    request. A run made again since (its app folder is back) or running
+    now is kept. True if any request was handled."""
+    queue = f"{runs}/queue"
+    handled = False
+    for name in os.listdir(queue):
+        if not name.endswith(DELETE_SUFFIX):
+            continue
+        job_id = name[:-len(DELETE_SUFFIX)]
+        work_run = f"{work}/{job_id}"
+        if not JOB_ID.fullmatch(job_id):
+            log(f"{name}: bad name, removed")
+        elif job_id in active or os.path.exists(f"{runs}/{job_id}"):
+            log(f"{job_id}: made again since the delete, kept")
+        elif os.path.isdir(work_run):
+            shutil.rmtree(work_run)
+            log(f"{job_id}: deleted")
+        os.remove(f"{queue}/{name}")
+        handled = True
+    return handled
+
+
 def stop_run(run: Run) -> None:
     """Stop a run because the runner is stopping."""
     run.stop_scope()
@@ -319,13 +369,23 @@ def main() -> None:
             sys.exit(f"{folder} does not exist. Make it first (see pipeline/README.md).")
     since = now()
     fix_interrupted(runs)
-    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once)")
     active: dict[str, Run] = {}
+    do_deletes(runs, work, active)
+    write_work_sizes(runs, work)
+    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once)")
     try:
         while True:
+            sizes_changed = False
             for job_id, run in list(active.items()):
                 if check_run(args, run):
                     del active[job_id]
+                    sizes_changed = True
+            # Before starting jobs, so a run deleted and then asked for
+            # again starts from an empty work folder.
+            if do_deletes(runs, work, active):
+                sizes_changed = True
+            if sizes_changed:
+                write_work_sizes(runs, work)
             while len(active) < args.parallel:
                 job_file = oldest_job(queue, active)
                 if not job_file:

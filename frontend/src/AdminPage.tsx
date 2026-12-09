@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import AdminModelRuns from "./AdminModelRuns";
 import AdminUsage from "./AdminUsage";
 import FeedbackInbox, { PasswordForm, errorText, readStoredPassword, storePassword } from "./FeedbackInbox";
 
@@ -10,17 +11,19 @@ import FeedbackInbox, { PasswordForm, errorText, readStoredPassword, storePasswo
 const API = import.meta.env.VITE_API_URL ?? "";
 const PASSWORD_KEY = "adminPassword";
 
-type Tab = "inbox" | "usage";
+type Tab = "inbox" | "usage" | "model-runs";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "inbox", label: "Feedback inbox" },
   { value: "usage", label: "Usage" },
+  { value: "model-runs", label: "Model runs" },
 ];
 
 // The open tab lives in the address (/admin#usage), so a reload stays on it, it
 // can be bookmarked, and Back/Forward move between the tabs.
 function tabFromAddress(): Tab {
-  return window.location.hash === "#usage" ? "usage" : "inbox";
+  const hash = window.location.hash.slice(1);
+  return TABS.find((t) => t.value === hash)?.value ?? "inbox";
 }
 
 function AdminPage() {
@@ -37,7 +40,7 @@ function AdminPage() {
 
   function openTab(next: Tab) {
     if (next === tab) return;
-    history.pushState(null, "", next === "usage" ? "#usage" : window.location.pathname);
+    history.pushState(null, "", next === "inbox" ? window.location.pathname : `#${next}`);
     setTab(next);
   }
 
@@ -109,8 +112,10 @@ function AdminPage() {
       <div className="flex-1 min-h-0">
         {tab === "inbox" ? (
           <FeedbackInbox adminPassword={password} onAuthFailed={onAuthFailed} />
-        ) : (
+        ) : tab === "usage" ? (
           <AdminUsage password={password} onAuthFailed={onAuthFailed} />
+        ) : (
+          <AdminModelRuns password={password} onAuthFailed={onAuthFailed} />
         )}
       </div>
     </div>
