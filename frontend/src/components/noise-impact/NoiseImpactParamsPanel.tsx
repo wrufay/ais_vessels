@@ -1367,6 +1367,8 @@ function ScenarioTab({
   setSrcFreq,
   pickingPoint,
   setPickingPoint,
+  showFinishedRuns,
+  setShowFinishedRuns,
   seafloorM,
   modelRun,
 }: {
@@ -1382,6 +1384,8 @@ function ScenarioTab({
   setSrcFreq: (v: number) => void;
   pickingPoint: boolean;
   setPickingPoint: (v: boolean) => void;
+  showFinishedRuns: boolean;
+  setShowFinishedRuns: (v: boolean) => void;
   seafloorM: number | null | undefined;
   modelRun: NoiseImpactModelRun | null;
 }) {
@@ -1449,6 +1453,15 @@ function ScenarioTab({
           {pickingPoint ? "Click the map…" : "Pick on map"}
         </button>
       </div>
+      <label className="flex items-center gap-2 -mt-1 cursor-pointer w-fit">
+        <input
+          type="checkbox"
+          checked={showFinishedRuns}
+          onChange={(e) => setShowFinishedRuns(e.target.checked)}
+          className="accent-[#3d5a80] w-3.5 h-3.5 rounded"
+        />
+        <span className="text-[11px] text-slate-600 dark:text-slate-300">Show finished runs on map</span>
+      </label>
 
       <div className={`${sectionTitleClass} mt-1`}>Date</div>
       <label className="flex flex-col gap-1">
@@ -1529,6 +1542,8 @@ function NoiseImpactParamsPanel({
   setSrcFreq,
   pickingPoint,
   setPickingPoint,
+  showFinishedRuns,
+  setShowFinishedRuns,
   seafloorM,
   modelRun,
   customWeightings,
@@ -1595,6 +1610,8 @@ function NoiseImpactParamsPanel({
   setSrcFreq: (v: number) => void;
   pickingPoint: boolean;
   setPickingPoint: (v: boolean) => void;
+  showFinishedRuns: boolean;
+  setShowFinishedRuns: (v: boolean) => void;
   seafloorM: number | null | undefined;
   modelRun: NoiseImpactModelRun | null;
   // The custom thresholds' weightings, with their dB at the picked frequency.
@@ -1777,6 +1794,8 @@ function NoiseImpactParamsPanel({
             setSrcFreq={setSrcFreq}
             pickingPoint={pickingPoint}
             setPickingPoint={setPickingPoint}
+            showFinishedRuns={showFinishedRuns}
+            setShowFinishedRuns={setShowFinishedRuns}
             seafloorM={seafloorM}
             modelRun={modelRun}
           />

@@ -43,6 +43,16 @@ export interface NoiseImpactModelRun {
   runner_ok: boolean;
 }
 
+// A finished sound model run's settings (analysis/sound_model.py's
+// list_finished_runs): picking one gives back exactly that run.
+export interface NoiseImpactFinishedRun {
+  lat: number;
+  lon: number;
+  date: string;
+  src_depth: number;
+  src_freq: number;
+}
+
 // Site dropdown value for a point that isn't a ready-made site.
 export const CUSTOM_SITE = "Custom point";
 
@@ -367,6 +377,9 @@ export function useNoiseImpact(apiBase: string) {
   const [pickingPoint, setPickingPoint, pickingPointRef] = useStateRef(false);
   // The model run for the current inputs (null while unknown or invalid).
   const [modelRun, setModelRun] = useState<NoiseImpactModelRun | null>(null);
+  // "Show finished runs on map" (Scenario tab): the runs behind the dots.
+  const [showFinishedRuns, setShowFinishedRuns] = useState(false);
+  const [finishedRuns, setFinishedRuns] = useState<NoiseImpactFinishedRun[]>([]);
   // Water depth (m) at the location from the sound model's seafloor file:
   // 0 or less over land, null outside the model's data, undefined while
   // loading (or if the lookup fails).
@@ -533,6 +546,38 @@ export function useNoiseImpact(apiBase: string) {
     setSiteValue(CUSTOM_SITE);
     setPickingPoint(false);
   }
+
+  // A finished run's settings, from a click on its dot: the ready-made
+  // site's name when it's that site's point (the run's point is rounded to
+  // 5 decimals, as the backend does), else a custom point.
+  function applyFinishedRun(run: NoiseImpactFinishedRun) {
+    const name = Object.keys(sites).find(
+      (n) => Math.round(sites[n].lat * 1e5) / 1e5 === run.lat && Math.round(sites[n].lon * 1e5) / 1e5 === run.lon
+    );
+    setSiteValue(name ?? CUSTOM_SITE);
+    setSrcLatValue(name ? sites[name].lat : run.lat);
+    setSrcLonValue(name ? sites[name].lon : run.lon);
+    setNoiseDate(run.date);
+    setSrcDepth(run.src_depth);
+    setSrcFreq(run.src_freq);
+    setPickingPoint(false);
+  }
+
+  // The finished runs, while they're shown; again when a run finishes.
+  const modelRunReady = modelRun?.state === "ready";
+  useEffect(() => {
+    if (!showFinishedRuns) return;
+    let stop = false;
+    fetch(`${apiBase}/api/noise-impact/finished-runs`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: NoiseImpactFinishedRun[] | null) => {
+        if (!stop && data) setFinishedRuns(data);
+      })
+      .catch(() => {});
+    return () => {
+      stop = true;
+    };
+  }, [apiBase, showFinishedRuns, modelRunReady]);
 
   // Status of the model run for the current inputs, checked shortly after
   // they stop changing, and every few seconds while one runs or waits.
@@ -924,6 +969,7 @@ export function useNoiseImpact(apiBase: string) {
     srcDepth, setSrcDepth, srcFreq, setSrcFreq,
     scenario, scenarioInvalid,
     pickingPoint, setPickingPoint, pickingPointRef, pickPoint,
+    showFinishedRuns, setShowFinishedRuns, finishedRuns, applyFinishedRun,
     modelRun, seafloorM, customWeightings, runProgress,
     pairs, setPairs,
     metrics, toggleMetric,

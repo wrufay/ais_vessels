@@ -26,6 +26,7 @@ DATE_RANGE.
 import json
 import math
 import os
+import re
 import threading
 import time
 from datetime import date
@@ -266,6 +267,35 @@ def request_run(scenario: dict) -> dict:
     os.chmod(tmp, 0o644)
     os.replace(tmp, os.path.join(QUEUE_DIR, f"{rid}.json"))
     return run_status(scenario)
+
+
+# A run folder's name (run_id); other folders (queue, failed) don't match.
+_RUN_ID = re.compile(r"^(-?\d+\.\d+)_(-?\d+\.\d+)_(\d{8})_(\d+)m_(\d+)Hz$")
+
+
+def list_finished_runs() -> list[dict]:
+    """Every done run, as the scenario values that find it again (from its
+    folder name, so normalize + run_id give back the same folder). For the
+    Scenario tab's "Show finished runs on map"."""
+    try:
+        names = os.listdir(RUNS_DIR)
+    except OSError:
+        return []
+    runs = []
+    for name in names:
+        m = _RUN_ID.match(name)
+        if not m:
+            continue
+        status = _read_json(os.path.join(RUNS_DIR, name, "status.json"))
+        if not status or status.get("state") != "done":
+            continue
+        lat, lon, day, depth, freq = m.groups()
+        runs.append(dict(
+            lat=float(lat), lon=float(lon), date=f"{day[:4]}-{day[4:6]}-{day[6:]}",
+            src_depth=int(depth), src_freq=int(freq),
+        ))
+    runs.sort(key=lambda r: (r["date"], r["src_depth"], r["src_freq"]))
+    return runs
 
 
 def tl_model_values(scenario: dict) -> dict:

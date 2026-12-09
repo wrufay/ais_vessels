@@ -50,6 +50,7 @@ import CursorCoordinates from "./components/CursorCoordinates";
 import ClosePanelBtn from "./components/ClosePanelBtn";
 import MapPopup from "./components/MapPopup";
 import ZonePopup from "./components/noise-impact/ZonePopup";
+import FinishedRunsPopup from "./components/noise-impact/FinishedRunsPopup";
 import PopupRow from "./components/PopupRow";
 import UploadModal from "./components/UploadModal";
 import ResultsModal from "./components/ResultsModal";
@@ -62,6 +63,7 @@ import ImpactsPanel from "./components/noise-impact/ImpactsPanel";
 import FeedbackPanel from "./components/FeedbackPanel";
 import NoiseImpactParamsPanel from "./components/noise-impact/NoiseImpactParamsPanel";
 import { useNoiseImpact, zoneKey } from "./useNoiseImpact";
+import type { NoiseImpactFinishedRun } from "./useNoiseImpact";
 import { zoneColor, zoneShortLabel, IMPACT_DASH, WEA_EDGE_COLOR } from "./utils/noiseImpactStyles";
 import { useTheme } from "./useTheme";
 import { useDragResize } from "./useDragResize";
@@ -179,6 +181,10 @@ function ShipMap() {
   // The Scenario tab's chosen pile location, shown while the parameter
   // panel is open (a ring, so the result's source star can sit inside it).
   const scenarioPointSourceRef = useRef(new VectorSource());
+  // "Show finished runs on map": one dot per point with finished model
+  // runs (feature property finishedRuns = that point's runs).
+  const finishedRunsSourceRef = useRef(new VectorSource());
+  const finishedRunsLayerRef = useRef<VectorLayer | null>(null);
   interface Popup {
     x: number;
     y: number;
@@ -253,6 +259,12 @@ function ShipMap() {
     lat: number;
     keys: string[];
   } | null>(null);
+  // The clicked finished-runs dot's runs and where the click was.
+  const [finishedRunsPopup, setFinishedRunsPopup] = useState<{
+    x: number;
+    y: number;
+    runs: NoiseImpactFinishedRun[];
+  } | null>(null);
   const [regionStats, setRegionStats] = useState<RegionStats | null>(null);
   const [regionLoading, setRegionLoading] = useState(false);
   const [regionTime, setRegionTime] = useState<number | null>(null);
@@ -311,6 +323,8 @@ function ShipMap() {
     scenario: noiseImpactScenario, scenarioInvalid: noiseImpactScenarioInvalid,
     pickingPoint: noiseImpactPickingPoint, setPickingPoint: setNoiseImpactPickingPoint,
     pickingPointRef: noiseImpactPickingPointRef, pickPoint: pickNoiseImpactPoint,
+    showFinishedRuns: showNoiseImpactFinishedRuns, setShowFinishedRuns: setShowNoiseImpactFinishedRuns,
+    finishedRuns: noiseImpactFinishedRuns, applyFinishedRun: applyNoiseImpactFinishedRun,
     modelRun: noiseImpactModelRun, seafloorM: noiseImpactSeafloorM,
     customWeightings: noiseImpactCustomWeightings, runProgress: noiseImpactRunProgress,
     pairs: noiseImpactPairs, setPairs: setNoiseImpactPairs,
@@ -701,6 +715,28 @@ function ShipMap() {
     );
   }, [showParamsPanel, noiseImpactScenarioInvalid, noiseImpactScenario.lat, noiseImpactScenario.lon]);
 
+  // Finished model runs as dots, one per point, while the parameter panel
+  // is open and "Show finished runs on map" is on.
+  useEffect(() => {
+    const src = finishedRunsSourceRef.current;
+    src.clear();
+    const byPoint = new globalThis.Map<string, NoiseImpactFinishedRun[]>();
+    for (const run of noiseImpactFinishedRuns) {
+      const key = `${run.lat},${run.lon}`;
+      byPoint.set(key, [...(byPoint.get(key) ?? []), run]);
+    }
+    src.addFeatures(
+      [...byPoint.values()].map(
+        (runs) => new Feature({ geometry: new Point(fromLonLat([runs[0].lon, runs[0].lat])), finishedRuns: runs })
+      )
+    );
+  }, [noiseImpactFinishedRuns]);
+  useEffect(() => {
+    const visible = showParamsPanel && showNoiseImpactFinishedRuns;
+    finishedRunsLayerRef.current?.setVisible(visible);
+    if (!visible) setFinishedRunsPopup(null);
+  }, [showParamsPanel, showNoiseImpactFinishedRuns]);
+
   // "Impact mode": while the Impacts panel is open, show its zone layer's
   // polygons (they stay populated in the source underneath, see above --
   // this just toggles the layer, so nothing needs recomputing on reopen).
@@ -1023,6 +1059,21 @@ function ShipMap() {
           noiseImpactLayerRef.current = layer;
           return layer;
         })(),
+        (() => {
+          const layer = new VectorLayer({
+            source: finishedRunsSourceRef.current,
+            visible: false,
+            style: new Style({
+              image: new CircleStyle({
+                radius: 4.5,
+                stroke: new Stroke({ color: "#ffffff", width: 1.5 }),
+                fill: new Fill({ color: "#5b6b7f" }),
+              }),
+            }),
+          });
+          finishedRunsLayerRef.current = layer;
+          return layer;
+        })(),
         new VectorLayer({
           source: scenarioPointSourceRef.current,
           style: new Style({
@@ -1053,6 +1104,20 @@ function ShipMap() {
         pickNoiseImpactPoint(lat, lon);
         return;
       }
+
+      // A finished model run's dot: list its runs to pick from.
+      const runsDot = map.forEachFeatureAtPixel(e.pixel, (f) => f as Feature, {
+        layerFilter: (l) => l === finishedRunsLayerRef.current,
+        hitTolerance: 3,
+      });
+      if (runsDot) {
+        setPopup(null);
+        setMooringPopup(null);
+        setZonePopup(null);
+        setFinishedRunsPopup({ x: e.pixel[0], y: e.pixel[1], runs: runsDot.get("finishedRuns") });
+        return;
+      }
+      setFinishedRunsPopup(null);
 
       // A noise-impact zone first, as zones are drawn over everything
       // else. Any other click closes the zone popup.
@@ -1205,7 +1270,7 @@ function ShipMap() {
           overClickable = true;
           return true;
         }
-        if (feature.get("chaRegion")) {
+        if (feature.get("chaRegion") || feature.get("finishedRuns")) {
           overClickable = true;
           return true;
         }
@@ -2009,6 +2074,8 @@ function ShipMap() {
           setSrcFreq={setNoiseImpactSrcFreq}
           pickingPoint={noiseImpactPickingPoint}
           setPickingPoint={setNoiseImpactPickingPoint}
+          showFinishedRuns={showNoiseImpactFinishedRuns}
+          setShowFinishedRuns={setShowNoiseImpactFinishedRuns}
           seafloorM={noiseImpactSeafloorM}
           modelRun={noiseImpactModelRun}
           customWeightings={noiseImpactCustomWeightings}
@@ -2113,6 +2180,19 @@ function ShipMap() {
           />
         );
       })()}
+
+      {/* Finished model runs popup (Scenario tab's "Show finished runs on map") */}
+      {finishedRunsPopup && (
+        <FinishedRunsPopup
+          x={finishedRunsPopup.x}
+          y={finishedRunsPopup.y}
+          runs={finishedRunsPopup.runs}
+          onPick={(run) => {
+            applyNoiseImpactFinishedRun(run);
+            setFinishedRunsPopup(null);
+          }}
+        />
+      )}
 
       {/* Point popup */}
       {popup && (
