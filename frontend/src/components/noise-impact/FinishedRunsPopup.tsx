@@ -1,4 +1,5 @@
 import MapPopup from "../MapPopup";
+import PopupRow from "../PopupRow";
 import type { NoiseImpactFinishedRun } from "../../useNoiseImpact";
 
 // "Jan 15, 2022" (dates are days, so read and shown in UTC).
@@ -11,7 +12,8 @@ const formatDay = (day: string) =>
   });
 
 // The card shown when a finished run's dot is clicked (Scenario tab's
-// "Show finished runs on map"): the runs at that point, one per line.
+// "Show finished runs on map"): where it is, then the runs at that point,
+// one per line.
 // Clicking one fills in its settings, so its results are reused.
 function FinishedRunsPopup({
   x,
@@ -26,6 +28,8 @@ function FinishedRunsPopup({
 }) {
   return (
     <MapPopup x={x} y={y} selectable title={runs.length === 1 ? "Finished run here" : "Finished runs here"}>
+      <PopupRow label="Latitude">{runs[0].lat.toFixed(5)}°N</PopupRow>
+      <PopupRow label="Longitude">{runs[0].lon.toFixed(5)}°</PopupRow>
       {runs.map((run) => (
         <button
           key={`${run.date}|${run.src_depth}|${run.src_freq}`}
