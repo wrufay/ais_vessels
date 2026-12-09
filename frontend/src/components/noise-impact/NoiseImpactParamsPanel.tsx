@@ -1416,7 +1416,7 @@ function ScenarioTab({
         <select
           value={site}
           onChange={(e) => setSite(e.target.value)}
-          className={`${inputClass} cursor-pointer`}
+          className={`${smallInputClass} cursor-pointer`}
         >
           {Object.keys(sites).length === 0 && <option value="">Loading…</option>}
           {Object.keys(sites).map((name) => (
@@ -1429,10 +1429,10 @@ function ScenarioTab({
       </label>
       <div className="flex gap-2">
         <div className="flex-1 min-w-0">
-          <NumberField label="Latitude" value={scenario.lat} onChange={setSrcLat} step={0.0001} format={formatLatLon} />
+          <NumberField label="Latitude" value={scenario.lat} onChange={setSrcLat} step={0.0001} format={formatLatLon} small />
         </div>
         <div className="flex-1 min-w-0">
-          <NumberField label="Longitude" value={scenario.lon} onChange={setSrcLon} step={0.0001} format={formatLatLon} />
+          <NumberField label="Longitude" value={scenario.lon} onChange={setSrcLon} step={0.0001} format={formatLatLon} small />
         </div>
       </div>
       <FieldError message={problems.location} />
@@ -1465,7 +1465,7 @@ function ScenarioTab({
           onChange={(e) => setShowFinishedRuns(e.target.checked)}
           className="accent-[#3d5a80] w-3.5 h-3.5 rounded"
         />
-        <span className="text-[11px] text-slate-600 dark:text-slate-300">Show finished runs on map</span>
+        <span className="text-xs text-slate-500 dark:text-slate-400">Show finished runs on map</span>
       </label>
 
       <div className={`${sectionTitleClass} mt-1`}>Date</div>
@@ -1477,7 +1477,7 @@ function ScenarioTab({
           min={scenarioOptions?.date_range[0]}
           max={scenarioOptions?.date_range[1]}
           onChange={(e) => setNoiseDate(e.target.value)}
-          className={inputClass}
+          className={smallInputClass}
         />
       </label>
       {problems.date ? (
@@ -1489,10 +1489,10 @@ function ScenarioTab({
       <div className={`${sectionTitleClass} mt-1`}>Sound source</div>
       <div className="flex gap-2">
         <div className="flex-1 min-w-0">
-          <NumberField label="Depth (m)" value={scenario.src_depth} onChange={setSrcDepth} />
+          <NumberField label="Depth (m)" value={scenario.src_depth} onChange={setSrcDepth} small />
         </div>
         <div className="flex-1 min-w-0">
-          <NumberField label="Frequency (Hz)" value={scenario.src_freq} onChange={setSrcFreq} step={10} />
+          <NumberField label="Frequency (Hz)" value={scenario.src_freq} onChange={setSrcFreq} step={10} small />
         </div>
       </div>
       {problems.depth || problems.freq ? (
