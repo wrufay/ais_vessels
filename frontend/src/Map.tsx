@@ -1180,6 +1180,10 @@ function ShipMap() {
           });
           return true;
         }
+        // Only ship pings have a time. Other points (e.g. the noise-impact
+        // pile site) get no popup: showing one would format a missing time
+        // and crash the page.
+        if (feature.get("time") == null) return;
         setPopup({
           x: e.pixel[0],
           y: e.pixel[1],
