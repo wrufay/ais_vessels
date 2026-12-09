@@ -10,6 +10,7 @@ import {
 } from "../../utils/customThresholdCsv";
 import {
   CUSTOM_SITE,
+  formatLatLon,
   DEFAULT_DEPTH_MAX,
   DEFAULT_DEPTH_MIN,
   scenarioProblems,
@@ -1276,6 +1277,7 @@ function NumberField({
   onChange,
   step,
   small,
+  format = String,
 }: {
   label: string;
   value: number;
@@ -1283,6 +1285,9 @@ function NumberField({
   step?: number;
   // 12px text to match its label (see smallInputClass).
   small?: boolean;
+  // How a value set from outside is shown (e.g. formatLatLon); typed text
+  // is left as typed.
+  format?: (v: number) => string;
 }) {
   // The box keeps its own raw text so it can sit empty or half-typed (e.g.
   // "" or "-") mid-edit -- feeding Number(e.target.value) straight back as
@@ -1291,7 +1296,7 @@ function NumberField({
   // box blank/invalid restores whatever it held before this edit started
   // (not the last valid keystroke -- backspacing "-0.01" passes through
   // "-0.0", which would otherwise leave it at 0).
-  const [text, setText] = useState(String(value));
+  const [text, setText] = useState(format(value));
   const [valueBeforeEdit, setValueBeforeEdit] = useState(value);
 
   // Pick up changes made from outside (e.g. the Reset button), but leave
@@ -1300,7 +1305,7 @@ function NumberField({
   const [prevValue, setPrevValue] = useState(value);
   if (value !== prevValue) {
     setPrevValue(value);
-    if (Number(text) !== value) setText(String(value));
+    if (Number(text) !== value) setText(format(value));
   }
 
   return (
@@ -1320,7 +1325,7 @@ function NumberField({
         onFocus={() => setValueBeforeEdit(value)}
         onBlur={() => {
           if (text === "" || !Number.isFinite(Number(text))) {
-            setText(String(valueBeforeEdit));
+            setText(format(valueBeforeEdit));
             onChange(valueBeforeEdit);
           }
         }}
@@ -1424,10 +1429,10 @@ function ScenarioTab({
       </label>
       <div className="flex gap-2">
         <div className="flex-1 min-w-0">
-          <NumberField label="Latitude" value={scenario.lat} onChange={setSrcLat} step={0.0001} />
+          <NumberField label="Latitude" value={scenario.lat} onChange={setSrcLat} step={0.0001} format={formatLatLon} />
         </div>
         <div className="flex-1 min-w-0">
-          <NumberField label="Longitude" value={scenario.lon} onChange={setSrcLon} step={0.0001} />
+          <NumberField label="Longitude" value={scenario.lon} onChange={setSrcLon} step={0.0001} format={formatLatLon} />
         </div>
       </div>
       <FieldError message={problems.location} />

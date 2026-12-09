@@ -1,5 +1,6 @@
 import MapPopup from "../MapPopup";
 import PopupRow from "../PopupRow";
+import { formatLatLon } from "../../useNoiseImpact";
 import type { NoiseImpactFinishedRun } from "../../useNoiseImpact";
 
 // "Jan 15, 2022" (dates are days, so read and shown in UTC).
@@ -28,8 +29,8 @@ function FinishedRunsPopup({
 }) {
   return (
     <MapPopup x={x} y={y} selectable title={runs.length === 1 ? "Finished run here" : "Finished runs here"}>
-      <PopupRow label="Latitude">{runs[0].lat.toFixed(5)}°N</PopupRow>
-      <PopupRow label="Longitude">{runs[0].lon.toFixed(5)}°</PopupRow>
+      <PopupRow label="Latitude">{formatLatLon(runs[0].lat)}</PopupRow>
+      <PopupRow label="Longitude">{formatLatLon(runs[0].lon)}</PopupRow>
       {runs.map((run) => (
         <button
           key={`${run.date}|${run.src_depth}|${run.src_freq}`}

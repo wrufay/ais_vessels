@@ -53,6 +53,11 @@ export interface NoiseImpactFinishedRun {
   src_freq: number;
 }
 
+// Latitude or longitude as the app shows it: 4 decimals (~10 m), with a
+// minus sign for south/west. Only for showing: the value itself is kept
+// exact, so a ready-made site still finds its run.
+export const formatLatLon = (v: number) => String(Number(v.toFixed(4)));
+
 // Site dropdown value for a point that isn't a ready-made site.
 export const CUSTOM_SITE = "Custom point";
 
