@@ -19,11 +19,11 @@ Possible fixes:
 Each run is saved on `/tank` (full run) and again in
 `/home/shared/soundModelRuns` (results only, the copy the website reads),
 about 150–350 MB each. Snap Docker can't see `/tank`, so the website can
-only read from `/home`, which has much less space. Nothing is ever deleted.
+only read from `/home`, which has much less space. Runs nobody has used for
+90 days are deleted.
 
 Possible fixes:
 - Delete the results on `/tank` after copying them.
 - Make `/home/shared/soundModelRuns` a ZFS folder that stores on `/tank`
   (needs sudo and a test).
 - Switch to normal Docker, which can see `/tank` (big change).
-- Delete runs nobody has used for a while.

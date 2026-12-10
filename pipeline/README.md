@@ -37,6 +37,10 @@ for the shared docstring convention and resumability pattern these follow.
   ```
   The backend container needs `/home/shared/soundModelRuns` mounted
   read-write at the same path (see `docker-compose.yml`).
+  About once an hour it deletes runs (both copies) whose zones nobody has
+  shown or downloaded for 90 days, except at the preset sites, and failed
+  runs 7 days after they failed. Change with `--keep-days` and
+  `--keep-failed-days` (0 = never).
 
 ## Output
 

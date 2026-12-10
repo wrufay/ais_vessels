@@ -45,6 +45,14 @@ How it works:
   then deletes the full run in the work folder, unless the run was made
   again in the meantime. It also writes <runs>/work_sizes.json (disk space
   of each full run), as the backend can't see the work folder.
+- Clean-up by age, about once an hour: a done run not used for
+  --keep-days (default 90) is deleted, both copies. "Used" = its zones
+  were shown or downloaded: the backend then sets the time of
+  <runs>/<job id>/last_used. A run without that file gets one with
+  today's time, so its 90 days start then. Runs at the preset sites
+  (<runs>/presets.json, written by the backend) are kept, and nothing is
+  deleted for age without that file. A failed run is deleted
+  --keep-failed-days (default 7) after it failed. 0 turns either off.
 
 Only the standard library is used: run it with any python3.
 
@@ -78,6 +86,10 @@ POLL_S = 2
 JOB_ID = re.compile(r"[0-9a-zA-Z_.\-]+")
 # Same as analysis/sound_model.py's DELETE_SUFFIX.
 DELETE_SUFFIX = ".delete"
+# Same as analysis/sound_model.py's LAST_USED_FILE and _RUN_ID.
+LAST_USED_FILE = "last_used"
+RUN_ID = re.compile(r"(-?\d+\.\d+)_(-?\d+\.\d+)_(\d{8})_(\d+)m_(\d+)Hz")
+CLEAN_UP_EVERY_S = 3600
 
 
 def now() -> str:
@@ -104,10 +116,12 @@ def write_json(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def heartbeat(runs: str, jobs: list[str], slots: int, since: str) -> None:
+def heartbeat(runs: str, jobs: list[str], args, since: str) -> None:
     write_json(f"{runs}/runner_alive", {
         "pid": os.getpid(), "since": since, "updated": now(),
-        "jobs": jobs, "slots": slots,
+        "jobs": jobs, "slots": args.parallel,
+        # For the Admin page's "days left" (analysis/sound_model.py).
+        "keep_days": args.keep_days, "keep_failed_days": args.keep_failed_days,
         # For backends from before 2 runs at once, which read only this.
         "job": jobs[0] if jobs else None,
     })
@@ -185,6 +199,7 @@ def finish(work_run: str, app_run: str) -> None:
         shutil.copytree(status["tl_folder"], dst)
         status["tl_folder"] = f"{dst}/"
         status["work_folder"] = work_run
+        touch(f"{app_run}/{LAST_USED_FILE}")
     write_json(f"{app_run}/status.json", status)
 
 
@@ -332,6 +347,74 @@ def do_deletes(runs: str, work: str, active) -> bool:
     return handled
 
 
+def touch(path: str) -> None:
+    with open(path, "a"):
+        pass
+    os.utime(path)
+
+
+def preset_points(runs: str) -> set[tuple[float, float]] | None:
+    """The preset sites' points (5 decimals, as in run ids), or None if
+    the backend hasn't written them."""
+    points = read_json(f"{runs}/presets.json")
+    if not isinstance(points, dict):
+        return None
+    try:
+        return {(round(float(lat), 5), round(float(lon), 5)) for lat, lon in points.values()}
+    except (TypeError, ValueError):
+        return None
+
+
+def clean_up(args, runs: str, work: str, active) -> bool:
+    """Delete runs by age (see the module docstring). Waiting, running and
+    preset runs are kept. True if any run was deleted."""
+    presets = preset_points(runs)
+    if presets is None:
+        log("No presets.json yet: clean-up by age skipped")
+        return False
+    queue = f"{runs}/queue"
+    waiting = set(os.listdir(queue))
+    deleted = False
+    for name in sorted(os.listdir(runs)):
+        m = RUN_ID.fullmatch(name)
+        if (not m or name in active or f"{name}.json" in waiting
+                or f"{name}{DELETE_SUFFIX}" in waiting
+                or (float(m[1]), float(m[2])) in presets):
+            continue
+        app_run = f"{runs}/{name}"
+        status = read_json(f"{app_run}/status.json") or {}
+        state = status.get("state")
+        if state == "done":
+            days, clock = args.keep_days, f"{app_run}/{LAST_USED_FILE}"
+            if not os.path.exists(clock):
+                touch(clock)
+                log(f"{name}: clean-up clock started")
+                continue
+        elif state == "failed":
+            days, clock = args.keep_failed_days, f"{app_run}/status.json"
+        else:
+            continue
+        # Read the time just before deleting, so a run used a moment ago
+        # is kept.
+        try:
+            age_days = (time.time() - os.path.getmtime(clock)) / 86400
+        except OSError:
+            continue
+        if not days or age_days < days:
+            continue
+        try:
+            shutil.rmtree(app_run)
+            if os.path.isdir(f"{work}/{name}"):
+                shutil.rmtree(f"{work}/{name}")
+        except OSError as e:
+            log(f"{name}: clean-up delete failed ({e})")
+            continue
+        log(f"{name}: deleted, {state}, not used for {age_days:.0f} days" if state == "done"
+            else f"{name}: deleted, failed {age_days:.0f} days ago")
+        deleted = True
+    return deleted
+
+
 def stop_run(run: Run) -> None:
     """Stop a run because the runner is stopping."""
     run.stop_scope()
@@ -360,6 +443,10 @@ def main() -> None:
     p.add_argument("--memory-max", default="6G", help="memory cap per run (default 6G)")
     p.add_argument("--workers", type=int, default=12, help="run_model.py workers (default 12)")
     p.add_argument("--time-limit-min", type=float, default=30, help="stop a run after this long (default 30)")
+    p.add_argument("--keep-days", type=float, default=90,
+                   help="delete runs not used for this long (default 90; 0 = never)")
+    p.add_argument("--keep-failed-days", type=float, default=7,
+                   help="delete failed runs this long after they failed (default 7; 0 = never)")
     args = p.parse_args()
 
     runs, work = os.path.abspath(args.runs), os.path.abspath(args.work)
@@ -371,8 +458,11 @@ def main() -> None:
     fix_interrupted(runs)
     active: dict[str, Run] = {}
     do_deletes(runs, work, active)
+    clean_up(args, runs, work, active)
+    last_clean_up = time.time()
     write_work_sizes(runs, work)
-    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once)")
+    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once); "
+        f"runs kept {args.keep_days:g} days after last use, failed ones {args.keep_failed_days:g} days")
     try:
         while True:
             sizes_changed = False
@@ -384,6 +474,10 @@ def main() -> None:
             # again starts from an empty work folder.
             if do_deletes(runs, work, active):
                 sizes_changed = True
+            if time.time() - last_clean_up >= CLEAN_UP_EVERY_S:
+                last_clean_up = time.time()
+                if clean_up(args, runs, work, active):
+                    sizes_changed = True
             if sizes_changed:
                 write_work_sizes(runs, work)
             while len(active) < args.parallel:
@@ -393,7 +487,7 @@ def main() -> None:
                 run = start_job(args, runs, work, job_file)
                 if run:
                     active[run.job_id] = run
-            heartbeat(runs, list(active), args.parallel, since)
+            heartbeat(runs, list(active), args, since)
             time.sleep(POLL_S)
     except KeyboardInterrupt:
         for run in active.values():

@@ -45,6 +45,16 @@ WORK_SIZES_FILE = os.path.join(RUNS_DIR, "work_sizes.json")
 # <run id>.delete in the queue asks the runner to delete that run's full
 # copy on /tank (the job files there end in .json).
 DELETE_SUFFIX = ".delete"
+# <run id>/last_used: its time is when the run's zones were last shown or
+# downloaded (tl_model_values). The runner deletes runs not used for
+# keep_days, except preset sites, and failed runs keep_failed_days after
+# they failed. It puts both numbers in runner_alive; these are its
+# defaults, for when it isn't running.
+LAST_USED_FILE = "last_used"
+KEEP_DAYS, KEEP_FAILED_DAYS = 90, 7
+# Written at start-up for the runner, which can't import this module: the
+# preset sites' points, so their runs are never deleted by age.
+PRESETS_FILE = os.path.join(RUNS_DIR, "presets.json")
 
 # The model's seafloor file (/tank/data/bathymetry/topo15_try.nc, 15 arc-
 # second grid, 113-38 W, 22.5-55.8 N), copied into the folders in
@@ -80,6 +90,28 @@ PRESET_SITES = {
     "French Bank": dict(lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
     "Sydney Bight": dict(lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
 }
+
+
+def _write_presets_file() -> None:
+    points = {name: [round(s["lat"], LATLON_DECIMALS), round(s["lon"], LATLON_DECIMALS)]
+              for name, s in PRESET_SITES.items()}
+    try:
+        with open(PRESETS_FILE) as f:
+            if json.load(f) == points:
+                return
+    except (OSError, ValueError):
+        pass
+    try:
+        tmp = f"{PRESETS_FILE}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(points, f, indent=2)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, PRESETS_FILE)
+    except OSError:
+        pass  # no runs folder (e.g. a dev setup without the model)
+
+
+_write_presets_file()
 
 
 def list_scenario_options() -> dict:
@@ -334,16 +366,29 @@ def _saved_run_status(rid: str, busy: set[str]) -> dict | None:
     return status
 
 
+def _mtime(path: str) -> float | None:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
 def list_saved_runs() -> list[dict]:
     """Every finished or failed run, newest first, for the Admin page's
     Model runs tab. size_bytes = the results copy here plus the full copy
-    on /tank (0 for that part until the runner has reported it)."""
+    on /tank (0 for that part until the runner has reported it).
+    last_used and delete_at are Unix times: when its zones were last shown
+    (None before the runner has started the clock), and when the runner
+    deletes it for age (None: never, i.e. a preset or clean-up off)."""
     try:
         names = os.listdir(RUNS_DIR)
     except OSError:
         return []
     busy = _busy_runs()
     work_sizes = _read_json(WORK_SIZES_FILE) or {}
+    runner = _runner() or {}
+    keep_days = runner.get("keep_days", KEEP_DAYS)
+    keep_failed_days = runner.get("keep_failed_days", KEEP_FAILED_DAYS)
     presets = {(round(s["lat"], LATLON_DECIMALS), round(s["lon"], LATLON_DECIMALS)): name
                for name, s in PRESET_SITES.items()}
     runs = []
@@ -352,12 +397,20 @@ def list_saved_runs() -> list[dict]:
         if status is None:
             continue
         lat, lon, day, depth, freq = _RUN_ID.match(name).groups()
+        preset = presets.get((float(lat), float(lon)))
+        failed = status["state"] == "failed"
+        last_used = None if failed else _mtime(os.path.join(RUNS_DIR, name, LAST_USED_FILE))
+        # The same rule as the runner's clean_up: a failed run counts from
+        # when it failed, a done one from its last use.
+        start, days = ((_mtime(os.path.join(RUNS_DIR, name, "status.json")), keep_failed_days) if failed
+                       else (last_used, keep_days))
+        delete_at = None if preset or not days or start is None else start + days * 86400
         runs.append(dict(
             id=name, lat=float(lat), lon=float(lon), date=f"{day[:4]}-{day[4:6]}-{day[6:]}",
             src_depth=int(depth), src_freq=int(freq), state=status["state"],
             made=status.get("finished") or status.get("started"),
             size_bytes=_disk_bytes(os.path.join(RUNS_DIR, name)) + int(work_sizes.get(name) or 0),
-            preset=presets.get((float(lat), float(lon))),
+            preset=preset, last_used=last_used, delete_at=delete_at,
         ))
     runs.sort(key=lambda r: r["made"] or "", reverse=True)
     return runs
@@ -385,15 +438,32 @@ def delete_runs(ids: list[str]) -> list[str]:
     return deleted
 
 
+def _mark_used(rid: str) -> None:
+    """Set the run's last_used time to now (see LAST_USED_FILE). Never
+    stops the zones from being shown."""
+    path = os.path.join(RUNS_DIR, rid, LAST_USED_FILE)
+    try:
+        try:
+            os.utime(path)
+        except FileNotFoundError:
+            with open(path, "a"):
+                pass
+            os.chmod(path, 0o644)
+    except OSError:
+        pass
+
+
 def tl_model_values(scenario: dict) -> dict:
     """The noise-impact package's TLModelParams values (all but
     model_name) for a scenario whose run is done; ValueError otherwise.
     The source point is the one the model used: run_model.py moves a point
     that sits exactly on an ocean grid line by about 1 m."""
     s = normalize(scenario)
-    status = _read_json(os.path.join(RUNS_DIR, run_id(s), "status.json"))
+    rid = run_id(s)
+    status = _read_json(os.path.join(RUNS_DIR, rid, "status.json"))
     if not status or status.get("state") != "done":
         raise ValueError("The sound model has not been run for these settings yet. Press Run to start it.")
+    _mark_used(rid)
     lat, lon = status.get("point_used") or (s["lat"], s["lon"])
     return dict(
         data_folder=status["tl_folder"],

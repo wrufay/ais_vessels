@@ -20,7 +20,12 @@ interface ModelRun {
   made: string | null; // server time, YYYY-MM-DDTHH:MM:SS
   size_bytes: number;
   preset: string | null;
+  last_used: number | null; // Unix time; null until the runner starts the clock
+  delete_at: number | null; // Unix time the runner deletes it for age; null = never
 }
+
+// A "days left" tag shows this close to the clean-up by age.
+const SOON_DAYS = 14;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -41,6 +46,16 @@ function formatSize(bytes: number): string {
   const mb = bytes / 2 ** 20;
   return mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }
+
+// "Dec 9, 2026", in the viewer's time
+function formatDate(unix: number): string {
+  const d = new Date(unix * 1000);
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+// Whole days until the clean-up by age deletes the run, at least 1
+const daysLeft = (r: ModelRun) =>
+  r.delete_at === null ? null : Math.max(1, Math.ceil((r.delete_at - Date.now() / 1000) / 86400));
 
 const totalBytes = (runs: ModelRun[]) => runs.reduce((sum, r) => sum + r.size_bytes, 0);
 
@@ -133,11 +148,11 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
   }
 
   const pickedRuns = runs.filter((r) => picked.has(r.id));
-  const cols = `${selecting ? "1.25rem " : ""}5.5rem 5.5rem 6.5rem 4rem 4.5rem 4.5rem minmax(0,1fr) 4rem`;
+  const cols = `${selecting ? "1.25rem " : ""}5.5rem 5.5rem 6.5rem 4rem 4.5rem 4.5rem minmax(0,1fr) 6.5rem 6rem`;
 
   return (
     <div className="w-full h-full overflow-y-auto bg-slate-50">
-      <div className="max-w-4xl mx-auto px-4 py-8">
+      <div className="max-w-5xl mx-auto px-4 py-8">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4 min-h-[30px]">
           <h1 className="text-lg font-semibold text-slate-700">Model runs</h1>
           {!selecting ? (
@@ -189,7 +204,8 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 mb-4 text-xs text-slate-500">
-          Saved sound model results, newest first. Runs that are waiting or running can't be deleted.
+          Saved sound model results, newest first. Runs not used for 90 days are deleted automatically, except
+          presets. Runs that are waiting or running can't be deleted.
         </div>
 
         {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
@@ -210,10 +226,14 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
               <span>Frequency</span>
               <span>Size</span>
               <span>Made</span>
+              <span>Last used</span>
               <span />
             </div>
             {runs.map((r) => {
               const isPicked = picked.has(r.id);
+              const left = daysLeft(r);
+              const soon = left !== null && left <= SOON_DAYS;
+              const deleteNote = r.delete_at === null ? undefined : `Deleted on ${formatDate(r.delete_at)} if not used`;
               return (
                 <div
                   key={r.id}
@@ -240,9 +260,17 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
                   <span>{r.src_freq} Hz</span>
                   <span>{formatSize(r.size_bytes)}</span>
                   <span className="text-xs text-slate-400 whitespace-nowrap">{formatMade(r.made)}</span>
+                  <span
+                    className={`text-xs whitespace-nowrap ${soon && r.state === "done" ? "text-amber-700" : "text-slate-400"}`}
+                  >
+                    {r.state === "done" && r.last_used !== null ? formatDate(r.last_used) : "—"}
+                  </span>
                   <span>
                     {r.state === "failed" ? (
-                      <span className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-red-100 text-red-700">
+                      <span
+                        title={r.delete_at === null ? undefined : `Deleted on ${formatDate(r.delete_at)}`}
+                        className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-red-100 text-red-700"
+                      >
                         Failed
                       </span>
                     ) : r.preset ? (
@@ -251,6 +279,13 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
                         className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-[#e0e7f1] text-[#3d5a80]"
                       >
                         Preset
+                      </span>
+                    ) : soon ? (
+                      <span
+                        title={deleteNote}
+                        className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-700 whitespace-nowrap"
+                      >
+                        {left} day{left === 1 ? "" : "s"} left
                       </span>
                     ) : null}
                   </span>
