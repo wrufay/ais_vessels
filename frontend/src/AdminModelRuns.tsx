@@ -21,7 +21,6 @@ interface ModelRun {
   state: "done" | "failed";
   made: string | null; // server time, YYYY-MM-DDTHH:MM:SS
   size_bytes: number;
-  preset: string | null;
   last_used: number | null; // Unix time; null until the runner starts the clock
   delete_at: number | null; // Unix time the runner deletes it for age; null = never
 }
@@ -210,8 +209,8 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 mb-4 text-xs text-slate-500">
-          Saved sound model results, newest first. Runs not used for 90 days are deleted automatically, except
-          presets. Runs that are waiting or running can't be deleted.
+          Saved sound model results, newest first. Preset sites' runs are in the section above. Runs not used for 90
+          days are deleted automatically. Runs that are waiting or running can't be deleted.
         </div>
 
         {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
@@ -278,13 +277,6 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
                         className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-red-100 text-red-700"
                       >
                         Failed
-                      </span>
-                    ) : r.preset ? (
-                      <span
-                        title={r.preset}
-                        className="inline-block text-xs font-semibold px-2 py-0.5 rounded bg-[#e0e7f1] text-[#3d5a80]"
-                      >
-                        Preset
                       </span>
                     ) : soon ? (
                       <span

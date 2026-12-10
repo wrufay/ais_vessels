@@ -221,8 +221,8 @@ function AdminPresetSites({
       </div>
 
       <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 mb-4 text-xs text-slate-500">
-        The Scenario tab's Site list. Only the name can be changed; for a new point, add a new site. Runs at these
-        sites are never deleted automatically.
+        The Scenario tab's Site list. Only the name can be changed; for a new point, add a new site. Their runs
+        are kept until the site is deleted.
       </div>
 
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
@@ -410,8 +410,8 @@ function AdminPresetSites({
               Delete the preset site "{confirmDelete}"?
             </h2>
             <p className="text-[13px] text-slate-500 mb-3">
-              It will no longer be in the Scenario tab's Site list. Its saved model runs are kept, but lose the Preset
-              tag, so they are deleted after 90 days without use.
+              It will no longer be in the Scenario tab's Site list. Its model run moves to the list below and is
+              deleted after 90 days without use.
             </p>
             <div className="flex justify-end gap-2 mt-4">
               <button

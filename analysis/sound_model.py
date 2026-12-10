@@ -77,7 +77,7 @@ SEAFLOOR_MARGIN_LAT, SEAFLOOR_MARGIN_LON = 1.5, 2.5
 
 # The days with ocean data (see module docstring).
 DATE_RANGE = (date(2022, 1, 1), date(2022, 1, 31))
-DEFAULT_DATE = date(2022, 1, 15)
+DEFAULT_DATE = date(2022, 1, 15)  # also each preset site's run; the runner's PRESET_DATE must match
 # Whole numbers only: run_model.py takes whole metres and Hz. CSnap gets
 # slower as frequency and water depth go up (1000 Hz at French Bank: 46 s;
 # 100 Hz in 2,756 m of water: 3.8 min), so higher ones are left out until
@@ -422,11 +422,12 @@ def _mtime(path: str) -> float | None:
 
 def list_saved_runs() -> list[dict]:
     """Every finished or failed run, newest first, for the Admin page's
-    Model runs tab. size_bytes = the results copy here plus the full copy
-    on /tank (0 for that part until the runner has reported it).
-    last_used and delete_at are Unix times: when its zones were last shown
-    (None before the runner has started the clock), and when the runner
-    deletes it for age (None: never, i.e. a preset or clean-up off)."""
+    Model runs tab, without the preset sites' own runs (those are shown,
+    and only deleted, with their site). size_bytes = the results copy here
+    plus the full copy on /tank (0 for that part until the runner has
+    reported it). last_used and delete_at are Unix times: when its zones
+    were last shown (None before the runner has started the clock), and
+    when the runner deletes it for age (None: never, i.e. clean-up off)."""
     try:
         names = os.listdir(RUNS_DIR)
     except OSError:
@@ -436,27 +437,28 @@ def list_saved_runs() -> list[dict]:
     runner = _runner() or {}
     keep_days = runner.get("keep_days", KEEP_DAYS)
     keep_failed_days = runner.get("keep_failed_days", KEEP_FAILED_DAYS)
-    presets = {_point(p): p["name"] for p in preset_sites()}
+    presets = preset_run_ids()
     runs = []
     for name in names:
+        if name in presets:
+            continue
         status = _saved_run_status(name, busy)
         if status is None:
             continue
         lat, lon, day, depth, freq = _RUN_ID.match(name).groups()
-        preset = presets.get((float(lat), float(lon)))
         failed = status["state"] == "failed"
         last_used = None if failed else _mtime(os.path.join(RUNS_DIR, name, LAST_USED_FILE))
         # The same rule as the runner's clean_up: a failed run counts from
         # when it failed, a done one from its last use.
         start, days = ((_mtime(os.path.join(RUNS_DIR, name, "status.json")), keep_failed_days) if failed
                        else (last_used, keep_days))
-        delete_at = None if preset or not days or start is None else start + days * 86400
+        delete_at = None if not days or start is None else start + days * 86400
         runs.append(dict(
             id=name, lat=float(lat), lon=float(lon), date=f"{day[:4]}-{day[4:6]}-{day[6:]}",
             src_depth=int(depth), src_freq=int(freq), state=status["state"],
             made=status.get("finished") or status.get("started"),
             size_bytes=_disk_bytes(os.path.join(RUNS_DIR, name)) + int(work_sizes.get(name) or 0),
-            preset=preset, last_used=last_used, delete_at=delete_at,
+            last_used=last_used, delete_at=delete_at,
         ))
     runs.sort(key=lambda r: r["made"] or "", reverse=True)
     return runs
@@ -466,11 +468,13 @@ def delete_runs(ids: list[str]) -> list[str]:
     """Delete finished or failed runs: the results copy here at once, and
     the full copy on /tank through the runner (a <run id>.delete file in
     the queue). Ids that aren't a finished or failed run, or are waiting
-    or running, are skipped. Returns the ids deleted."""
+    or running, are skipped, and so are the preset sites' own runs.
+    Returns the ids deleted."""
     busy = _busy_runs()
+    presets = preset_run_ids()
     deleted = []
     for rid in dict.fromkeys(ids):
-        if _saved_run_status(rid, busy) is None:
+        if rid in presets or _saved_run_status(rid, busy) is None:
             continue
         # The runner's request first, so the /tank copy is never left
         # behind without one.
@@ -529,8 +533,17 @@ def _point(p: dict) -> tuple[float, float]:
     return round(p["lat"], LATLON_DECIMALS), round(p["lon"], LATLON_DECIMALS)
 
 
+def preset_run_ids() -> set[str]:
+    """The run id of each preset site's own run (its point, depth and
+    frequency on DEFAULT_DATE). These are kept until the site is deleted,
+    and the runner's clean-up skips the same ids."""
+    return {run_id(dict(lat=_point(p)[0], lon=_point(p)[1], date=DEFAULT_DATE,
+                        src_depth=int(p["src_depth"]), src_freq=int(p["src_freq"])))
+            for p in preset_sites()}
+
+
 def _preset_scenario(p: dict) -> dict:
-    """The run shown in the Model runs tab for a site: on DEFAULT_DATE."""
+    """The site's own run, shown in the Preset sites section: on DEFAULT_DATE."""
     return dict(name=p["name"], lat=p["lat"], lon=p["lon"], date=DEFAULT_DATE.isoformat(),
                 src_depth=p["src_depth"], src_freq=p["src_freq"])
 

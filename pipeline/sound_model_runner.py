@@ -53,9 +53,10 @@ How it works:
   --keep-days (default 90) is deleted, both copies. "Used" = its zones
   were shown or downloaded: the backend then sets the time of
   <runs>/<job id>/last_used. A run without that file gets one with
-  today's time, so its 90 days start then. Runs at the preset sites
-  (<runs>/presets.json, kept by the backend and edited on the Admin page)
-  are kept, and nothing is deleted for age without that file. A failed run is deleted
+  today's time, so its 90 days start then. Each preset site's own run
+  (<runs>/presets.json, kept by the backend and edited on the Admin page;
+  the site's point, depth and frequency on PRESET_DATE) is kept until the
+  site is deleted, and nothing is deleted for age without that file. A failed run is deleted
   --keep-failed-days (default 7) after it failed. 0 turns either off.
 
 Only the standard library is used: run it with any python3.
@@ -94,6 +95,9 @@ DELETE_SUFFIX = ".delete"
 # Same as analysis/sound_model.py's LAST_USED_FILE and _RUN_ID.
 LAST_USED_FILE = "last_used"
 RUN_ID = re.compile(r"(-?\d+\.\d+)_(-?\d+\.\d+)_(\d{8})_(\d+)m_(\d+)Hz")
+# Same as analysis/sound_model.py's DEFAULT_DATE: the day of each preset
+# site's own run.
+PRESET_DATE = "20220115"
 CLEAN_UP_EVERY_S = 3600
 
 
@@ -395,14 +399,17 @@ def touch(path: str) -> None:
     os.utime(path)
 
 
-def preset_points(runs: str) -> set[tuple[float, float]] | None:
-    """The preset sites' points (5 decimals, as in run ids), from the
-    backend's list of {name, lat, lon, ...}; None if there is no valid
-    list (then nothing is deleted by age)."""
+def preset_runs(runs: str) -> set[str] | None:
+    """The run id of each preset site's own run (as analysis/sound_model.py's
+    preset_run_ids), from the backend's list of {name, lat, lon, src_depth,
+    src_freq}; None if there is no valid list (then nothing is deleted by
+    age). Other runs at a preset site's point are cleaned up as usual."""
     try:
         with open(f"{runs}/presets.json") as f:
             sites = json.load(f)
-        return {(round(float(p["lat"]), 5), round(float(p["lon"]), 5)) for p in sites}
+        return {f"{round(float(p['lat']), 5):.5f}_{round(float(p['lon']), 5):.5f}_"
+                f"{PRESET_DATE}_{int(p['src_depth'])}m_{int(p['src_freq'])}Hz"
+                for p in sites}
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -410,7 +417,7 @@ def preset_points(runs: str) -> set[tuple[float, float]] | None:
 def clean_up(args, runs: str, work: str, active) -> bool:
     """Delete runs by age (see the module docstring). Waiting, running and
     preset runs are kept. True if any run was deleted."""
-    presets = preset_points(runs)
+    presets = preset_runs(runs)
     if presets is None:
         log("No presets.json yet: clean-up by age skipped")
         return False
@@ -421,7 +428,7 @@ def clean_up(args, runs: str, work: str, active) -> bool:
         m = RUN_ID.fullmatch(name)
         if (not m or name in active or f"{name}.json" in waiting
                 or f"{name}{DELETE_SUFFIX}" in waiting
-                or (float(m[1]), float(m[2])) in presets):
+                or name in presets):
             continue
         app_run = f"{runs}/{name}"
         status = read_json(f"{app_run}/status.json") or {}
