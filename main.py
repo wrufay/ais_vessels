@@ -48,7 +48,7 @@ from plots import plot_vessel_types, plot_speed_overall, plot_vessel_density, re
 from noise import render_noise_overlay, noise_range, NOISE_DATA_DIR, combo_dirname, parse_combo_dirname  # noqa: E402 # type: ignore
 from bathymetry import depth_at, tile_path as bathy_tile_path  # noqa: E402 # type: ignore
 from noise_impact import list_options as list_noise_impact_options, list_parameter_info as list_noise_impact_info, compute_impact as compute_noise_impact, export_impact as export_noise_impact, weighting_reductions  # noqa: E402 # type: ignore
-from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run, seafloor_depth as sound_model_seafloor_depth, list_finished_runs as list_sound_model_runs, list_saved_runs as list_saved_sound_model_runs, delete_runs as delete_sound_model_runs  # noqa: E402 # type: ignore
+from sound_model import list_scenario_options, run_status as sound_model_run_status, request_run as request_sound_model_run, seafloor_depth as sound_model_seafloor_depth, list_finished_runs as list_sound_model_runs, list_saved_runs as list_saved_sound_model_runs, delete_runs as delete_sound_model_runs, list_presets as list_preset_sites, add_preset as add_preset_site, rename_preset as rename_preset_site, delete_preset as delete_preset_site, move_preset_first as move_preset_site_first, run_preset as run_preset_site  # noqa: E402 # type: ignore
 
 # reads DATABASE_URL from environment (REQUIRED)
 DATABASE_URL: str = os.environ["DATABASE_URL"]
@@ -934,6 +934,99 @@ class ModelRunDeleteRequest(BaseModel):
 def delete_model_runs(req: ModelRunDeleteRequest, x_inbox_password: str | None = Header(None)):
     check_inbox_password(x_inbox_password)
     return {"deleted": delete_sound_model_runs(req.ids)}
+
+
+# --- PRESET SITES (Admin page, Model runs tab) ---
+# The Scenario tab's Site list. A site's point, depth and frequency never
+# change; only its name (see analysis/sound_model.py). Each change answers
+# with the whole list, as GET does.
+
+PresetName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class PresetSiteAddRequest(BaseModel):
+    name: PresetName
+    lat: float
+    lon: float
+    src_depth: float
+    src_freq: float
+    run: bool = False
+
+
+class PresetSiteNameRequest(BaseModel):
+    name: PresetName
+
+
+class PresetSiteRenameRequest(BaseModel):
+    name: PresetName
+    new_name: PresetName
+
+
+def _preset_site_change(change):
+    """Run a change to the preset sites, with its errors as HTTP errors."""
+    try:
+        change()
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
+@app.get("/api/preset-sites")
+def get_preset_sites(x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    return list_preset_sites()
+
+
+# adds a site at the end of the list. With run, it also starts its model
+# run; if that can't start (runner off, queue full) the site is still
+# added and run_error says why.
+@app.post("/api/preset-sites")
+def post_preset_site(req: PresetSiteAddRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    _preset_site_change(lambda: add_preset_site(req.name, req.lat, req.lon, req.src_depth, req.src_freq))
+    run_error = None
+    if req.run:
+        sites = list_preset_sites()
+        try:
+            run_preset_site(sites[-1]["name"])
+        except RuntimeError as e:
+            run_error = str(e)
+    return {"sites": list_preset_sites(), "run_error": run_error}
+
+
+@app.post("/api/preset-sites/rename")
+def post_preset_site_rename(req: PresetSiteRenameRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    _preset_site_change(lambda: rename_preset_site(req.name, req.new_name))
+    return {"sites": list_preset_sites()}
+
+
+# removes the site from the Site list; its runs stay, but are no longer
+# kept from the clean-up by age
+@app.post("/api/preset-sites/delete")
+def post_preset_site_delete(req: PresetSiteNameRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    _preset_site_change(lambda: delete_preset_site(req.name))
+    return {"sites": list_preset_sites()}
+
+
+# moves the site to the top: the Scenario tab opens with it
+@app.post("/api/preset-sites/first")
+def post_preset_site_first(req: PresetSiteNameRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    _preset_site_change(lambda: move_preset_site_first(req.name))
+    return {"sites": list_preset_sites()}
+
+
+# starts the site's model run for the default day
+@app.post("/api/preset-sites/run")
+def post_preset_site_run(req: PresetSiteNameRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    _preset_site_change(lambda: run_preset_site(req.name))
+    return {"sites": list_preset_sites()}
 
 
 # --- USAGE ---

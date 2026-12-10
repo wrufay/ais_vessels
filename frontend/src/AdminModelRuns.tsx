@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import AdminPresetSites from "./AdminPresetSites";
 import { errorText, trashIcon } from "./FeedbackInbox";
 import { formatLatLon } from "./useNoiseImpact";
 
@@ -6,6 +7,7 @@ import { formatLatLon } from "./useNoiseImpact";
 // (finished or failed), so old ones can be deleted to free disk space.
 // Deleting removes both copies of a run (see analysis/sound_model.py's
 // delete_runs); a deleted run can be made again from the Scenario tab.
+// The Preset sites section above the list is AdminPresetSites.
 
 const API = import.meta.env.VITE_API_URL ?? "";
 
@@ -70,6 +72,9 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // bumped when the preset sites change, to load the list again
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
 
   useEffect(() => {
     setError(null);
@@ -83,7 +88,7 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
         setRuns(await r.json());
       })
       .catch((err) => setError(errorText(err)));
-  }, [password, onAuthFailed]);
+  }, [password, onAuthFailed, reloads]);
 
   useEffect(() => {
     if (!confirming) return;
@@ -153,6 +158,7 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
   return (
     <div className="w-full h-full overflow-y-auto bg-slate-50">
       <div className="max-w-5xl mx-auto px-4 py-8">
+        <AdminPresetSites password={password} onAuthFailed={onAuthFailed} onChanged={reload} />
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4 min-h-[30px]">
           <h1 className="text-lg font-semibold text-slate-700">Model runs</h1>
           {!selecting ? (

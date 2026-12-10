@@ -23,6 +23,7 @@ if it's not usable. To allow more dates, add the ocean files and widen
 DATE_RANGE.
 """
 
+import fcntl
 import json
 import math
 import os
@@ -30,6 +31,7 @@ import re
 import shutil
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date
 
 from scipy.io import netcdf_file  # type: ignore
@@ -52,9 +54,16 @@ DELETE_SUFFIX = ".delete"
 # defaults, for when it isn't running.
 LAST_USED_FILE = "last_used"
 KEEP_DAYS, KEEP_FAILED_DAYS = 90, 7
-# Written at start-up for the runner, which can't import this module: the
-# preset sites' points, so their runs are never deleted by age.
+# The preset sites (the Scenario tab's Site list, first = the one it opens
+# with), edited on the Admin page's Model runs tab: a list of {name, lat,
+# lon, src_depth, src_freq}. In the runs folder so preview and live share
+# it, and so the runner can read it: runs at these points are never
+# deleted by age.
 PRESETS_FILE = os.path.join(RUNS_DIR, "presets.json")
+PRESET_NAME_MAX = 40
+# The Site list's own entry for any other point (useNoiseImpact.ts's
+# CUSTOM_SITE): no preset may take this name.
+CUSTOM_NAME = "Custom point"
 
 # The model's seafloor file (/tank/data/bathymetry/topo15_try.nc, 15 arc-
 # second grid, 113-38 W, 22.5-55.8 N), copied into the folders in
@@ -83,41 +92,79 @@ RUNNER_STALE_S = 30
 # More waiting jobs than this are refused.
 MAX_QUEUE = 10
 
-# Ready-made sites (the app's Site list). Their settings are the ones
-# Jinshan's model runs used; choosing one only fills in these values, so
-# they run and are reused like any other point.
-PRESET_SITES = {
-    "French Bank": dict(lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
-    "Sydney Bight": dict(lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
-}
+# The preset sites before any were edited: written to PRESETS_FILE when it
+# doesn't exist yet. Their settings are the ones Jinshan's model runs used.
+DEFAULT_PRESET_SITES = [
+    dict(name="French Bank", lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
+    dict(name="Sydney Bight", lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
+]
+_presets_lock = threading.Lock()
 
 
-def _write_presets_file() -> None:
-    points = {name: [round(s["lat"], LATLON_DECIMALS), round(s["lon"], LATLON_DECIMALS)]
-              for name, s in PRESET_SITES.items()}
+def _valid_presets(data) -> list[dict] | None:
+    """PRESETS_FILE's list, or None if it isn't one (missing, or the
+    older {name: [lat, lon]} file)."""
+    if not isinstance(data, list):
+        return None
+    try:
+        return [dict(name=str(p["name"]), lat=float(p["lat"]), lon=float(p["lon"]),
+                     src_depth=int(p["src_depth"]), src_freq=int(p["src_freq"])) for p in data]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def preset_sites() -> list[dict]:
+    """The preset sites, in the Site list's order."""
     try:
         with open(PRESETS_FILE) as f:
-            if json.load(f) == points:
+            sites = _valid_presets(json.load(f))
+    except (OSError, ValueError):
+        sites = None
+    return sites if sites is not None else [dict(p) for p in DEFAULT_PRESET_SITES]
+
+
+def _write_presets(sites: list[dict]) -> None:
+    tmp = f"{PRESETS_FILE}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(sites, f, indent=2)
+    # Readable by the runner (this backend runs as root in its container).
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, PRESETS_FILE)
+
+
+@contextmanager
+def _editing_presets():
+    """The preset list to change in place; written when the block ends
+    without an error. Locked, as preview and live share the file."""
+    with _presets_lock, open(f"{PRESETS_FILE}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        sites = preset_sites()
+        yield sites
+        _write_presets(sites)
+
+
+def _start_presets_file() -> None:
+    try:
+        with open(PRESETS_FILE) as f:
+            if _valid_presets(json.load(f)) is not None:
                 return
     except (OSError, ValueError):
         pass
     try:
-        tmp = f"{PRESETS_FILE}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(points, f, indent=2)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, PRESETS_FILE)
+        with _editing_presets():
+            pass  # writes the defaults
     except OSError:
         pass  # no runs folder (e.g. a dev setup without the model)
 
 
-_write_presets_file()
+_start_presets_file()
 
 
 def list_scenario_options() -> dict:
     """The Scenario tab's sites, limits and starting date."""
     return {
-        "sites": PRESET_SITES,
+        "sites": {p["name"]: {k: p[k] for k in ("lat", "lon", "src_depth", "src_freq")}
+                  for p in preset_sites()},
         "date_range": [d.isoformat() for d in DATE_RANGE],
         "default_date": DEFAULT_DATE.isoformat(),
         "freq_range_hz": list(FREQ_RANGE_HZ),
@@ -148,7 +195,7 @@ def normalize(scenario: dict) -> dict:
             raise ValueError(f"{what} must be a whole number from {low} to {high} {unit}.")
     name = scenario.get("name")
     return dict(
-        name=name if name in PRESET_SITES else None,
+        name=name if any(p["name"] == name for p in preset_sites()) else None,
         lat=lat, lon=lon, date=day, src_depth=int(src_depth), src_freq=int(src_freq),
     )
 
@@ -389,8 +436,7 @@ def list_saved_runs() -> list[dict]:
     runner = _runner() or {}
     keep_days = runner.get("keep_days", KEEP_DAYS)
     keep_failed_days = runner.get("keep_failed_days", KEEP_FAILED_DAYS)
-    presets = {(round(s["lat"], LATLON_DECIMALS), round(s["lon"], LATLON_DECIMALS)): name
-               for name, s in PRESET_SITES.items()}
+    presets = {_point(p): p["name"] for p in preset_sites()}
     runs = []
     for name in names:
         status = _saved_run_status(name, busy)
@@ -470,3 +516,102 @@ def tl_model_values(scenario: dict) -> dict:
         src_freq=s["src_freq"], src_depth=s["src_depth"],
         src_lon=lon, src_lat=lat, noise_date=s["date"],
     )
+
+
+# --- Preset sites (Admin page, Model runs tab) ---
+# A site's point, depth and frequency never change once it is added, so a
+# name always means the same runs; only the name can be changed. For a new
+# point, add a new site (rename the old one first to reuse its name).
+
+
+def _point(p: dict) -> tuple[float, float]:
+    """A site's point as in run ids, which is how runs are matched to it."""
+    return round(p["lat"], LATLON_DECIMALS), round(p["lon"], LATLON_DECIMALS)
+
+
+def _preset_scenario(p: dict) -> dict:
+    """The run shown in the Model runs tab for a site: on DEFAULT_DATE."""
+    return dict(name=p["name"], lat=p["lat"], lon=p["lon"], date=DEFAULT_DATE.isoformat(),
+                src_depth=p["src_depth"], src_freq=p["src_freq"])
+
+
+def list_presets() -> list[dict]:
+    """The preset sites in order, each with its DEFAULT_DATE run's state
+    (run_status: ready, running, queued, failed or none) and error."""
+    out = []
+    for p in preset_sites():
+        status = run_status(_preset_scenario(p))
+        out.append(dict(p, run=status["state"], run_error=status["error"]))
+    return out
+
+
+def _clean_name(name: str, sites: list[dict], keep: str | None = None) -> str:
+    """Spaces tidied; ValueError if empty, too long or taken (by a site
+    other than `keep`, the one being renamed)."""
+    name = " ".join(str(name).split())
+    if not name:
+        raise ValueError("Give the site a name.")
+    if len(name) > PRESET_NAME_MAX:
+        raise ValueError(f"The name can be at most {PRESET_NAME_MAX} characters.")
+    if name.casefold() == CUSTOM_NAME.casefold():
+        raise ValueError(f'"{CUSTOM_NAME}" is used by the Site list.')
+    for p in sites:
+        if p["name"].casefold() == name.casefold() and p["name"] != keep:
+            raise ValueError(f"There is already a site called {p['name']}.")
+    return name
+
+
+def _find(sites: list[dict], name: str) -> int:
+    for i, p in enumerate(sites):
+        if p["name"] == name:
+            return i
+    raise LookupError(f"There is no site called {name}.")
+
+
+def add_preset(name: str, lat, lon, src_depth, src_freq) -> None:
+    """Add a site at the end of the list; ValueError with a message for
+    the admin if its values can't be run or clash with another site."""
+    s = normalize(dict(lat=lat, lon=lon, date=DEFAULT_DATE.isoformat(), src_depth=src_depth, src_freq=src_freq))
+    # The model's own checks, so a site is never one that can't run.
+    try:
+        water = seafloor_depth(s["lat"], s["lon"])
+    except FileNotFoundError:
+        water = math.inf  # no seafloor file here (dev): the model checks
+    if water is None:
+        raise ValueError("Point is outside the seafloor data area.")
+    if water <= 0:
+        raise ValueError("Point is on land.")
+    if water <= 10:
+        raise ValueError("The water is too shallow here (10 m or less).")
+    if s["src_depth"] >= water:
+        raise ValueError(f"Source is at or below the seafloor here ({water:.0f} m).")
+    with _editing_presets() as sites:
+        site = dict(name=_clean_name(name, sites), lat=s["lat"], lon=s["lon"],
+                    src_depth=s["src_depth"], src_freq=s["src_freq"])
+        for p in sites:
+            if _point(p) == _point(site):
+                raise ValueError(f"{p['name']} is already at this point.")
+        sites.append(site)
+
+
+def rename_preset(name: str, new_name: str) -> None:
+    with _editing_presets() as sites:
+        i = _find(sites, name)
+        sites[i]["name"] = _clean_name(new_name, sites, keep=name)
+
+
+def delete_preset(name: str) -> None:
+    with _editing_presets() as sites:
+        del sites[_find(sites, name)]
+
+
+def move_preset_first(name: str) -> None:
+    with _editing_presets() as sites:
+        sites.insert(0, sites.pop(_find(sites, name)))
+
+
+def run_preset(name: str) -> None:
+    """Start the site's DEFAULT_DATE run (request_run; RuntimeError when
+    the runner is off or the queue is full)."""
+    sites = preset_sites()
+    request_run(_preset_scenario(sites[_find(sites, name)]))

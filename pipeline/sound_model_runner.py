@@ -50,8 +50,8 @@ How it works:
   were shown or downloaded: the backend then sets the time of
   <runs>/<job id>/last_used. A run without that file gets one with
   today's time, so its 90 days start then. Runs at the preset sites
-  (<runs>/presets.json, written by the backend) are kept, and nothing is
-  deleted for age without that file. A failed run is deleted
+  (<runs>/presets.json, kept by the backend and edited on the Admin page)
+  are kept, and nothing is deleted for age without that file. A failed run is deleted
   --keep-failed-days (default 7) after it failed. 0 turns either off.
 
 Only the standard library is used: run it with any python3.
@@ -354,14 +354,14 @@ def touch(path: str) -> None:
 
 
 def preset_points(runs: str) -> set[tuple[float, float]] | None:
-    """The preset sites' points (5 decimals, as in run ids), or None if
-    the backend hasn't written them."""
-    points = read_json(f"{runs}/presets.json")
-    if not isinstance(points, dict):
-        return None
+    """The preset sites' points (5 decimals, as in run ids), from the
+    backend's list of {name, lat, lon, ...}; None if there is no valid
+    list (then nothing is deleted by age)."""
     try:
-        return {(round(float(lat), 5), round(float(lon), 5)) for lat, lon in points.values()}
-    except (TypeError, ValueError):
+        with open(f"{runs}/presets.json") as f:
+            sites = json.load(f)
+        return {(round(float(p["lat"]), 5), round(float(p["lon"]), 5)) for p in sites}
+    except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
