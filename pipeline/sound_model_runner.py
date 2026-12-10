@@ -25,9 +25,13 @@ How it works:
   oldest job file in <runs>/queue/ that isn't running yet.
 - Each run is run_model.py into <work>/<job id>/ under
   `systemd-run --user --scope -p MemoryMax=...`, so a run that uses too
-  much memory stops itself, not the server. A run peaks at about 3.4 GB
-  (see the model's CHANGES.md), so the 6 GB cap leaves room, and 2 runs
-  at once use at most 12 GB.
+  much memory stops itself, not the server. Memory depends on the place:
+  about 3 GB on the shelf (French Bank), 8.2 GB at Sydney Bight, whose
+  lines cross the deep Laurentian Channel. So the cap is 12 GB, and 2 runs
+  at once use at most 24 GB.
+- A run stopped by that cap is tried once more with --retry-workers
+  (default 6) model workers: fewer lines at once need less memory (Sydney
+  Bight: 4.5 GB), but the run takes longer (51 s instead of 33 s).
 - While it runs, run_model.py's status.json (running / done / failed) is
   copied to <runs>/<job id>/status.json, so the backend can follow it.
   When it is done, csnapOut/ is copied over first, and status.json then
@@ -60,7 +64,8 @@ Commands (from the repo folder; keep it running, e.g. in tmux):
     python3 pipeline/sound_model_runner.py
     python3 pipeline/sound_model_runner.py --runs /home/shared/soundModelRuns \
         --work /tank/projects/csrf/soundpropagation_app/app_runs \
-        --parallel 2 --memory-max 6G --workers 12 --time-limit-min 30
+        --parallel 2 --memory-max 12G --workers 12 --retry-workers 6 \
+        --time-limit-min 30
 Stop with Ctrl+C (or kill, i.e. SIGTERM). Runs in progress are stopped
 and marked failed.
 """
@@ -203,15 +208,44 @@ def finish(work_run: str, app_run: str) -> None:
     write_json(f"{app_run}/status.json", status)
 
 
+def launch(args, job_id: str, cmd: list[str]):
+    """Start run_model.py (cmd: its arguments) in its own memory-capped
+    scope. Returns the scope's name, the process and its stderr file."""
+    # One scope per run, named after the start time and the job id.
+    unit = f"soundmodel-{os.getpid()}-{int(time.time())}-{abs(hash(job_id)) % 10**6}"
+    full = [
+        "systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
+        "-p", f"MemoryMax={args.memory_max}", "-p", "MemorySwapMax=0",
+        MODEL_PYTHON, *cmd,
+    ]
+    # stderr into a temporary file, not a pipe: a pipe nobody reads while
+    # the run goes on would stop the run once it is full.
+    stderr = tempfile.TemporaryFile(mode="w+")
+    proc = subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=stderr, text=True)
+    return unit, proc, stderr
+
+
 class Run:
     """One model run in progress."""
 
-    def __init__(self, job_id: str, job_path: str, app_run: str, work_run: str,
-                 unit: str, proc: subprocess.Popen, stderr) -> None:
-        self.job_id, self.job_path = job_id, job_path
+    def __init__(self, job_id: str, job_path: str, job: dict, app_run: str, work_run: str,
+                 workers: int, unit: str, proc: subprocess.Popen, stderr) -> None:
+        self.job_id, self.job_path, self.job = job_id, job_path, job
         self.app_run, self.work_run = app_run, work_run
+        self.workers = workers
         self.unit, self.proc, self.stderr = unit, proc, stderr
         self.started = time.time()
+
+    def out_of_memory(self) -> bool:
+        """Whether the memory cap stopped the run (its scope ended with
+        "oom-kill"). Call once the process has ended."""
+        result = subprocess.run(["systemctl", "--user", "show", "-p", "Result", "--value", f"{self.unit}.scope"],
+                                capture_output=True, text=True, check=False).stdout.strip()
+        # A failed scope stays listed until this.
+        subprocess.run(["systemctl", "--user", "reset-failed", f"{self.unit}.scope"],
+                       capture_output=True, check=False)
+        return result == "oom-kill"
 
     def stop_scope(self) -> None:
         subprocess.run(["systemctl", "--user", "stop", f"{self.unit}.scope"], check=False)
@@ -245,21 +279,27 @@ def start_job(args, runs: str, work: str, job_file: str) -> Run | None:
         log(f"{job_id}: bad job file ({e}), removed")
         os.remove(job_path)
         return None
-
-    # One scope per run, named after the job's start time and id.
-    unit = f"soundmodel-{os.getpid()}-{int(time.time())}-{abs(hash(job_id)) % 10**6}"
-    full = [
-        "systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
-        "-p", f"MemoryMax={args.memory_max}", "-p", "MemorySwapMax=0",
-        MODEL_PYTHON, *cmd,
-    ]
     log(f"{job_id}: started")
-    # stderr into a temporary file, not a pipe: a pipe nobody reads while
-    # the run goes on would stop the run once it is full.
-    stderr = tempfile.TemporaryFile(mode="w+")
-    proc = subprocess.Popen(full, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=stderr, text=True)
-    return Run(job_id, job_path, app_run, work_run, unit, proc, stderr)
+    return Run(job_id, job_path, job, app_run, work_run, args.workers, *launch(args, job_id, cmd))
+
+
+def retry_with_fewer_workers(args, run: Run) -> bool:
+    """If the memory cap stopped the run and it hasn't been tried with
+    --retry-workers yet, start it again that way (the app keeps showing
+    it as running). True if it was started again."""
+    if run.workers <= args.retry_workers or not run.out_of_memory():
+        return False
+    run.stderr.close()
+    seconds = time.time() - run.started
+    # run_model.py makes its folder itself: clear the stopped attempt.
+    if os.path.exists(run.work_run):
+        shutil.rmtree(run.work_run)
+    run.workers = args.retry_workers
+    run.unit, run.proc, run.stderr = launch(args, run.job_id, model_args(run.job, run.work_run, run.workers))
+    run.started = time.time()
+    log(f"{run.job_id}: hit the {args.memory_max} memory cap after {seconds:.0f} s, "
+        f"started again with {run.workers} workers")
+    return True
 
 
 def check_run(args, run: Run) -> bool:
@@ -273,6 +313,8 @@ def check_run(args, run: Run) -> bool:
         run.stop_scope()
         end_run(run, f"RuntimeError: The run took longer than {args.time_limit_min:g} min and was stopped.")
         return True
+    if retry_with_fewer_workers(args, run):
+        return False
     end_run(run, None)
     return True
 
@@ -440,8 +482,10 @@ def main() -> None:
     p.add_argument("--runs", default=RUNS_DIR, help=f"app folder (default {RUNS_DIR})")
     p.add_argument("--work", default=WORK_DIR, help=f"work folder (default {WORK_DIR})")
     p.add_argument("--parallel", type=int, default=2, help="runs at once (default 2)")
-    p.add_argument("--memory-max", default="6G", help="memory cap per run (default 6G)")
+    p.add_argument("--memory-max", default="12G", help="memory cap per run (default 12G)")
     p.add_argument("--workers", type=int, default=12, help="run_model.py workers (default 12)")
+    p.add_argument("--retry-workers", type=int, default=6,
+                   help="workers for a second try of a run the memory cap stopped (default 6)")
     p.add_argument("--time-limit-min", type=float, default=30, help="stop a run after this long (default 30)")
     p.add_argument("--keep-days", type=float, default=90,
                    help="delete runs not used for this long (default 90; 0 = never)")
@@ -461,7 +505,7 @@ def main() -> None:
     clean_up(args, runs, work, active)
     last_clean_up = time.time()
     write_work_sizes(runs, work)
-    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once); "
+    log(f"Waiting for jobs in {queue} (up to {args.parallel} at once, {args.memory_max} each); "
         f"runs kept {args.keep_days:g} days after last use, failed ones {args.keep_failed_days:g} days")
     try:
         while True:
