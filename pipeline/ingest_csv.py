@@ -16,6 +16,12 @@ Writes to a PostgreSQL database containing two tables (initiated by docker/init.
 Bulk loads decoded AIS CSVs into TimescaleDB using DuckDB for fast filtering.
 Processed filenames are tracked in ingestion_log table, allowing for resumability.
 
+Each file is tagged in ais_positions.source: "exactEarth" (satellite; the
+file has a SOG column) or "CCG_terrestrial" (shore stations). The app thins
+CCG_terrestrial dots (main.py), so a wrong tag changes what users see.
+(Before 2026-12-10 every file was tagged CCG_terrestrial by a bug; the
+Dec 2024 - Mar 2025 satellite rows were fixed in the database that day.)
+
 Commands to run:
     python pipeline/ingest_csv.py /path/to/file.csv
     python pipeline/ingest_csv.py /path/to/csv/dir
@@ -140,9 +146,11 @@ def load_file(csv_path: str) -> tuple[str, int]:
         conn.close()
         raise ValueError(f"Missing required columns in {filename}. Found: {list(cols.keys())[:10]}")
 
-    # Tag source based on detected format
-    data_source = "exactEarth" if "SOG" in cols else "CCG_terrestrial"
+    # Tag source based on detected format: exactEarth files have a SOG column,
+    # CCG files call it speed. cols keys are lower case, so check for "sog".
+    data_source = "exactEarth" if "sog" in cols else "CCG_terrestrial"
 
+    # quotes a column name for DuckDB SQL, or NULL when the file lacks it
     def q(c):
         return f'"{c}"' if c else "NULL"
 
@@ -243,6 +251,8 @@ def load_file(csv_path: str) -> tuple[str, int]:
     return filename, row_count
 
 
+# Finds the files, loads them in parallel (one process per file) and prints
+# a line per file. Files already in ingestion_log are skipped.
 def main():
     args = sys.argv[1:]
     if not args:
