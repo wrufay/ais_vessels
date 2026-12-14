@@ -35,6 +35,7 @@ Addresses on the DFO network:
 | Load or convert data (scripts) | [pipeline/README.md](pipeline/README.md) |
 | Backend logic modules | [analysis/README.md](analysis/README.md) |
 | Frontend files and style rules | [frontend/README.md](frontend/README.md) |
+| Change the disclaimer popup or About page text | [frontend/src/content/README.md](frontend/src/content/README.md) |
 
 ## How it is built
 

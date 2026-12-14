@@ -1,14 +1,18 @@
 // The About page ("/about"): background and limits of the noise impact
-// estimates, from content/noise_impact_tool_info.md. Opened by the About
-// button on the map and the link in the disclaimer popup, in a new tab. It
-// doesn't show the disclaimer itself, so the popup's link works before the
-// user has agreed.
-import { useEffect } from "react";
-import { aboutHtml } from "./content/markdown";
+// estimates. The text is edited on the Admin page (Disclaimer tab, About
+// page); see content/markdown.ts. Opened by the About button on the map and
+// the link in the disclaimer popup, in a new tab. It doesn't show the
+// disclaimer itself, so the popup's link works before the user has agreed.
+import { useEffect, useState } from "react";
+import { loadSiteTexts, renderMarkdown } from "./content/markdown";
 
 function AboutPage() {
+  // null while the text loads (a moment), so the old text never flashes up
+  const [html, setHtml] = useState<string | null>(null);
+
   useEffect(() => {
     document.title = "About – Scotian Shelf Noise Impact Tool";
+    loadSiteTexts().then((texts) => setHtml(renderMarkdown(texts.about)));
   }, []);
 
   // its own scroll box: index.css turns off scrolling on <body> for the map.
@@ -23,10 +27,12 @@ function AboutPage() {
           ← Back to the map
         </a>
       </div>
-      <article
-        className="md-page max-w-[760px] mx-auto px-6 pt-8 pb-16"
-        dangerouslySetInnerHTML={{ __html: aboutHtml }}
-      />
+      {html !== null && (
+        <article
+          className="md-page max-w-[760px] mx-auto px-6 pt-8 pb-16"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
     </div>
   );
 }

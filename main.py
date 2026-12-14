@@ -4,11 +4,11 @@ FastAPI backend: every /api/... route the website uses.
 Sections below, in order: vessels (Tracks panel), regions (Analyse, All
 traffic, Heat map), noise overlay (Layers panel), depth and basemap tiles,
 noise impact (Impacts panel), feedback, Admin page (model runs, preset
-sites, usage counts). Heavy logic lives in analysis/*.py; this file mostly
+sites, usage counts), disclaimer and About texts. Heavy logic lives in analysis/*.py; this file mostly
 checks the request, queries the database and passes data on.
 
 Database: PostgreSQL + TimescaleDB, tables in docker/init.sql (ais_positions,
-vessels, ingestion_log, feedback, usage_events). The data is loaded by the
+vessels, ingestion_log, feedback, usage_events, site_texts). The data is loaded by the
 scripts in pipeline/, never by this file.
 
 Environment variables:
@@ -49,6 +49,7 @@ from typing import Annotated, Literal
 import numpy as np # type: ignore
 import pandas as pd # type: ignore
 import psycopg2 # type: ignore
+import psycopg2.errors # type: ignore
 import psycopg2.extras # type: ignore
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -132,6 +133,19 @@ CREATE TABLE IF NOT EXISTS usage_events (
 CREATE INDEX IF NOT EXISTS usage_events_site_time ON usage_events (site, created_at);
 """
 
+# The disclaimer popup and About page texts (markdown), edited on the Admin
+# page's Disclaimer tab. Each save adds a row, so earlier versions stay; the
+# newest row of each name is the one shown. Live and preview share it.
+SITE_TEXTS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS site_texts (
+    id          BIGSERIAL PRIMARY KEY,
+    saved_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    name        TEXT NOT NULL CHECK (name IN ('disclaimer', 'about')),
+    body        TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 100000)
+);
+CREATE INDEX IF NOT EXISTS site_texts_name_time ON site_texts (name, saved_at DESC);
+"""
+
 # Lets older feedback tables hold the "new" status (rebuilds the allowed-status
 # rule; existing rows keep theirs). The default stays 'pending' so a backend
 # still on older code never saves a status its inbox doesn't know; this code
@@ -143,8 +157,8 @@ ALTER TABLE feedback ADD CONSTRAINT feedback_status_check
 """
 
 
-# Runs once when the backend starts: makes sure the feedback and usage tables
-# exist and are up to date (safe to repeat; each statement is a no-op once done).
+# Runs once when the backend starts: makes sure the feedback, usage and site
+# text tables exist and are up to date (safe to repeat; each statement is a no-op once done).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     conn = psycopg2.connect(DATABASE_URL)
@@ -154,6 +168,7 @@ async def lifespan(app: FastAPI):
             cur.execute(FEEDBACK_TITLE_COLUMN_SQL)
             cur.execute(FEEDBACK_NEW_STATUS_SQL)
             cur.execute(USAGE_TABLE_SQL)
+            cur.execute(SITE_TEXTS_TABLE_SQL)
     finally:
         conn.close()
     yield
@@ -938,6 +953,71 @@ def delete_feedback(req: FeedbackDeleteRequest, x_inbox_password: str | None = H
     check_inbox_password(x_inbox_password)
     rows = query("DELETE FROM feedback WHERE id = ANY(%s) RETURNING id", [req.ids])
     return {"deleted": [r["id"] for r in rows]}
+
+
+# --- DISCLAIMER AND ABOUT TEXTS (Admin page, Disclaimer tab) ---
+
+# How many saved versions of each text the Disclaimer tab lists (all are kept).
+SITE_TEXT_HISTORY = 20
+
+
+class SiteTextRequest(BaseModel):
+    name: Literal["disclaimer", "about"]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=100000)]
+
+
+# The newest saved text of each name, for the map's disclaimer popup and the
+# About page -- open to everyone. A name never saved is null, and the page then
+# uses the text built into it. So is a database without the table yet (the
+# read-only test server never runs the start-up step that creates it).
+@app.get("/api/site-texts")
+def get_site_texts(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        rows = query(
+            """SELECT DISTINCT ON (name) name, body, saved_at
+               FROM site_texts
+               ORDER BY name, saved_at DESC, id DESC"""
+        )
+    except psycopg2.errors.UndefinedTable:
+        rows = []
+    texts = {"disclaimer": None, "about": None}
+    for r in rows:
+        texts[r["name"]] = {"text": r["body"], "saved_at": r["saved_at"]}
+    return texts
+
+
+# The last SITE_TEXT_HISTORY saves of each text, newest first (the first is
+# the one shown) -- for the Disclaimer tab's editor and its Earlier versions.
+@app.get("/api/admin/site-texts")
+def get_site_text_history(x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    rows = query(
+        """SELECT id, name, body, saved_at
+           FROM (SELECT *, row_number() OVER (PARTITION BY name ORDER BY saved_at DESC, id DESC) AS n
+                 FROM site_texts) t
+           WHERE n <= %s
+           ORDER BY name, saved_at DESC, id DESC""",
+        [SITE_TEXT_HISTORY],
+    )
+    history: dict[str, list] = {"disclaimer": [], "about": []}
+    for r in rows:
+        history[r["name"]].append({"id": r["id"], "text": r["body"], "saved_at": r["saved_at"]})
+    return history
+
+
+# Saves a new version of one text; it shows on the map and About page at once
+# (and, as the text changed, the popup asks everyone to agree again).
+@app.post("/api/admin/site-texts")
+def post_site_text(req: SiteTextRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    if not req.text.strip():
+        raise HTTPException(status_code=400, detail="The text is empty.")
+    rows = query(
+        "INSERT INTO site_texts (name, body) VALUES (%s, %s) RETURNING id, saved_at",
+        [req.name, req.text],
+    )
+    return rows[0]
 
 
 # --- SAVED SOUND MODEL RUNS (Admin page, Model runs tab) ---

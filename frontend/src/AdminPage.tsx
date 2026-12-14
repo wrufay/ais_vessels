@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import AdminDisclaimer from "./AdminDisclaimer";
 import AdminModelRuns from "./AdminModelRuns";
 import AdminUsage from "./AdminUsage";
 import FeedbackInbox, { PasswordForm, errorText, readStoredPassword, storePassword } from "./FeedbackInbox";
@@ -11,12 +12,13 @@ import FeedbackInbox, { PasswordForm, errorText, readStoredPassword, storePasswo
 const API = import.meta.env.VITE_API_URL ?? "";
 const PASSWORD_KEY = "adminPassword";
 
-type Tab = "inbox" | "usage" | "model-runs";
+type Tab = "inbox" | "usage" | "model-runs" | "disclaimer";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "inbox", label: "Feedback inbox" },
   { value: "usage", label: "Usage" },
   { value: "model-runs", label: "Model runs" },
+  { value: "disclaimer", label: "Disclaimer" },
 ];
 
 // The open tab lives in the address (/admin#usage), so a reload stays on it, it
@@ -26,7 +28,7 @@ function tabFromAddress(): Tab {
   return TABS.find((t) => t.value === hash)?.value ?? "inbox";
 }
 
-// Login form until the password is checked, then the three tabs.
+// Login form until the password is checked, then the tabs.
 function AdminPage() {
   const [password, setPassword] = useState(() => readStoredPassword(PASSWORD_KEY));
   const [checking, setChecking] = useState(false);
@@ -81,7 +83,7 @@ function AdminPage() {
     <div className="w-full h-screen flex flex-col bg-slate-50">
       <header className="bg-white border-b border-slate-200">
         {/* as wide as the tab below it */}
-        <div className={`${tab === "model-runs" ? "max-w-5xl" : "max-w-4xl"} mx-auto px-4`}>
+        <div className={`${tab === "disclaimer" ? "max-w-6xl" : tab === "model-runs" ? "max-w-5xl" : "max-w-4xl"} mx-auto px-4`}>
           <div className="flex items-center justify-between py-3">
             <span className="text-lg font-semibold text-slate-700">Admin</span>
             <button
@@ -116,8 +118,10 @@ function AdminPage() {
           <FeedbackInbox adminPassword={password} onAuthFailed={onAuthFailed} />
         ) : tab === "usage" ? (
           <AdminUsage password={password} onAuthFailed={onAuthFailed} />
-        ) : (
+        ) : tab === "model-runs" ? (
           <AdminModelRuns password={password} onAuthFailed={onAuthFailed} />
+        ) : (
+          <AdminDisclaimer password={password} onAuthFailed={onAuthFailed} />
         )}
       </div>
     </div>

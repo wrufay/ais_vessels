@@ -12,7 +12,7 @@ Possible fixes:
 - A nightly `pg_dump -Fc` (or a weekly one plus TimescaleDB's own
   per-chunk dumps) written to another drive.
 - At least back up the small tables (`feedback`, `usage_events`,
-  `vessels`, `ingestion_log`).
+  `site_texts`, `vessels`, `ingestion_log`).
 
 ## Database port open with the default password
 

@@ -1,15 +1,42 @@
-// The disclaimer popup and the About page show these two markdown files. They
-// are copies of the ones in the shared vessel-tracks folder: edit them here
-// and redeploy to change the text. Only the disclaimer copy differs: its word
-// "here" links to /about. The HTML is made once, when the page loads; the files
-// are our own, so their HTML (<sup>, <sub>, anchors) is shown as is.
-//
-// contentVersion is a short fingerprint of both texts. The disclaimer popup
-// saves it when the user agrees, so after any edit to either file (and a
-// redeploy) everyone is asked to agree again.
+// The disclaimer popup and the About page texts: markdown, edited on the Admin
+// page's Disclaimer tab and saved in the database. The two .md files here are
+// the built-in texts, used until a text is first saved and whenever the server
+// can't be reached (see README.md in this folder).
+import DOMPurify from "dompurify";
 import { Marked } from "marked";
-import disclaimerMd from "./noise_impact_tool_disclaimer.md?raw";
-import aboutMd from "./noise_impact_tool_info.md?raw";
+import defaultDisclaimer from "./noise_impact_tool_disclaimer.md?raw";
+import defaultAbout from "./noise_impact_tool_info.md?raw";
+
+export interface SiteTexts {
+  disclaimer: string;
+  about: string;
+}
+
+export const DEFAULT_TEXTS: SiteTexts = { disclaimer: defaultDisclaimer, about: defaultAbout };
+
+const API = import.meta.env.VITE_API_URL ?? "";
+// after this long without an answer, the built-in texts are used
+const LOAD_TIMEOUT_MS = 5000;
+
+// The texts to show now: the newest saved ones, or the built-in ones for any
+// text never saved or when the server doesn't answer. Never throws.
+export async function loadSiteTexts(): Promise<SiteTexts> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+  try {
+    const r = await fetch(`${API}/api/site-texts`, { signal: abort.signal, cache: "no-store" });
+    if (!r.ok) return DEFAULT_TEXTS;
+    const saved: Record<keyof SiteTexts, { text: string } | null> = await r.json();
+    return {
+      disclaimer: saved.disclaimer?.text ?? DEFAULT_TEXTS.disclaimer,
+      about: saved.about?.text ?? DEFAULT_TEXTS.about,
+    };
+  } catch {
+    return DEFAULT_TEXTS;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const marked = new Marked({
   renderer: {
@@ -28,13 +55,25 @@ function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-export const disclaimerHtml = marked.parse(disclaimerMd, { async: false });
-export const aboutHtml = marked.parse(aboutMd, { async: false });
+// Markdown -> HTML that is safe to put in the page. HTML written in the text
+// (<sub>, <sup>, <a id>) is kept, but DOMPurify removes anything that could
+// run code (scripts, onclick=..., javascript: links), since anyone with the
+// admin password can change the text.
+export function renderMarkdown(md: string): string {
+  return DOMPurify.sanitize(marked.parse(md, { async: false }), { ADD_ATTR: ["target"] });
+}
+
+// A short code (8 hex digits) that changes whenever either text does. The
+// disclaimer popup saves it when the user agrees, so any change to either text
+// asks everyone to agree again.
+export function textsVersion(texts: SiteTexts): string {
+  return fingerprint(texts.disclaimer + "\n\u0000\n" + texts.about);
+}
 
 // FNV-1a, 32 bit: a fixed short code that changes whenever the text does. Not
 // for security, only to notice a change. (crypto.subtle would need https.)
-// Windows line endings and trailing spaces are ignored, so re-saving a file
-// in another editor doesn't count as a change.
+// Windows line endings and trailing spaces are ignored, so they don't count
+// as a change.
 function fingerprint(text: string): string {
   const clean = text.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trim();
   let h = 0x811c9dc5;
@@ -44,5 +83,3 @@ function fingerprint(text: string): string {
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
-
-export const contentVersion = fingerprint(disclaimerMd + "\n\u0000\n" + aboutMd);

@@ -13,10 +13,14 @@ Type check: `npx tsc --noEmit`. Production build: the `Dockerfile` here
 
 `src/index.tsx` picks the page by URL path:
 
-- `/`: the map (`App.tsx` → `Map.tsx`).
-- `/admin`: `AdminPage.tsx`, password protected, with three tabs:
-  Feedback inbox (`FeedbackInbox.tsx`), Usage (`AdminUsage.tsx`) and
-  Model runs (`AdminModelRuns.tsx` + `AdminPresetSites.tsx`).
+- `/`: the map (`App.tsx` → `Map.tsx`), with the disclaimer popup
+  (`components/Disclaimer.tsx`) on a browser's first visit.
+- `/about`: `AboutPage.tsx`, the About text.
+- `/admin`: `AdminPage.tsx`, password protected, with four tabs:
+  Feedback inbox (`FeedbackInbox.tsx`), Usage (`AdminUsage.tsx`),
+  Model runs (`AdminModelRuns.tsx` + `AdminPresetSites.tsx`) and
+  Disclaimer (`AdminDisclaimer.tsx`, edits the popup and About texts; see
+  `src/content/README.md`).
 - `/feedback-inbox`: the inbox on its own (older address, still works).
 
 ## Map page structure
