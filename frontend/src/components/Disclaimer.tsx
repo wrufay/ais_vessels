@@ -1,15 +1,16 @@
 import { useState } from "react";
-import { disclaimerHtml } from "../content/markdown";
+import { contentVersion, disclaimerHtml } from "../content/markdown";
 import { trackUsage } from "../usage";
 
 // The disclaimer shows over the map the first time a browser opens the site,
 // until the user ticks the box and clicks Continue. Like the usage counts
 // (usage.ts), the answer is kept only in this browser's localStorage: no names
 // or IP addresses. A new browser, private window or cleared site data sees it
-// again. Raise DISCLAIMER_VERSION when the text changes so everyone sees it
-// once more.
+// again. The saved answer is a fingerprint of the disclaimer and About texts
+// (contentVersion), so any change to either .md file shows the popup once more
+// to everyone, with no code change.
 const DISCLAIMER_KEY = "disclaimerAccepted";
-const DISCLAIMER_VERSION = "1";
+const DISCLAIMER_VERSION = contentVersion;
 
 export function disclaimerAccepted(): boolean {
   try {
