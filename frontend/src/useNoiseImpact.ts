@@ -1,3 +1,13 @@
+// All state and server calls for the noise-impact feature (Impacts panel).
+// The UI is in components/noise-impact/; Map.tsx draws the zones on the map.
+//
+// Flow: pick a scenario (site or point, date, depth, frequency) -> the status
+// of its sound model run is checked (/api/noise-impact/model-run) -> Run starts
+// the model run if needed, waits for it, then calls /api/noise-impact/compute
+// -> zones come back and are shown. Download sends the last Run's exact
+// request to /api/noise-impact/export.
+//
+// The types below mirror the backend's answers (main.py, analysis/*.py).
 import { useEffect, useState } from "react";
 import { trackUsage } from "./usage";
 import { useStateRef } from "./useStateRef";
@@ -100,6 +110,8 @@ export interface NoiseImpactSourceFormula {
 // NoiseImpactSourceFormula.
 export type SourceLevelMode = "value" | "formula";
 
+// Hearing groups, impacts, metrics, thresholds etc. offered in the Species and
+// Source tabs (/api/noise-impact/options).
 export interface NoiseImpactOptions {
   hearing_groups: string[];
   impact_types: string[];
@@ -130,6 +142,7 @@ export interface NoiseImpactZoneShape {
   geometry: object | null; // GeoJSON Polygon, or null if the threshold was never exceeded
 }
 
+// One zone of a result: one hearing group x impact x metric.
 export interface NoiseImpactZone extends NoiseImpactZoneShape {
   hearing_group: string;
   impact: string;
@@ -177,6 +190,7 @@ export interface NoiseImpactMitigation {
   il_sel_db: number;
 }
 
+// The answer of /api/noise-impact/compute.
 export interface NoiseImpactResult {
   source: { lon: number; lat: number };
   // The scenario the zones are for (date as YYYY-MM-DD).
@@ -217,6 +231,7 @@ export const EXPORT_FORMATS = [
 ] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]["value"];
 
+// Unique key of a zone, "hearing group|impact|metric".
 export function zoneKey(z: { hearing_group: string; impact: string; metric: string }): string {
   return `${z.hearing_group}|${z.impact}|${z.metric}`;
 }
@@ -326,6 +341,7 @@ function modelRunProgress(run: NoiseImpactModelRun, elapsedMs: number): string {
   return `Model run: ${STEP_LABELS[run.step ?? ""] ?? "starting"} · ${time}`;
 }
 
+// The hook Map.tsx calls once; returns every value and handler the panels need.
 export function useNoiseImpact(apiBase: string) {
   const [showImpactsPanel, setShowImpactsPanel] = useState(false);
   const [showParamsPanel, setShowParamsPanel] = useState(false);

@@ -21,6 +21,7 @@ function calloutStyle(rect: DOMRect | null): React.CSSProperties {
   return { position: "fixed", top, left, width: WIDTH };
 }
 
+// The text box of one tour step, with Back and Next (Done on the last step).
 function TourCallout({
   rect,
   title,

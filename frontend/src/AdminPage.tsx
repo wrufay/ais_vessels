@@ -26,6 +26,7 @@ function tabFromAddress(): Tab {
   return TABS.find((t) => t.value === hash)?.value ?? "inbox";
 }
 
+// Login form until the password is checked, then the three tabs.
 function AdminPage() {
   const [password, setPassword] = useState(() => readStoredPassword(PASSWORD_KEY));
   const [checking, setChecking] = useState(false);

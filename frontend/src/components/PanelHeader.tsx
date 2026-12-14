@@ -1,3 +1,4 @@
+// Title and one-line description at the top of each side panel.
 function PanelHeader({
   name,
   description,

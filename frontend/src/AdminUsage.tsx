@@ -183,6 +183,7 @@ function FramePicker({
 const dateInputClass =
   "bg-slate-50 text-slate-900 [color-scheme:light] border border-slate-200 rounded px-2 py-1 text-xs focus:outline-none focus:bg-white focus:border-[#98c1d9] focus:ring-2 focus:ring-[#98c1d9]/20";
 
+// Start and end day boxes shown when "Custom range" is picked.
 function CustomDays({
   frame,
   onChange,
@@ -224,6 +225,7 @@ function hoverText(data: Visits, i: number | null): string | null {
   return `${data.step === "week" ? barLabel(bar) : shortDate(bar.start)} · ${plural(bar.visits, "visit")}`;
 }
 
+// Bar chart of visits per day (or per week for long time frames), drawn as SVG.
 function VisitsChart({
   data,
   hovered,
@@ -327,6 +329,7 @@ function VisitsChart({
 // after it; there's no scale, since every bar is labelled with its count
 const BAR_SPAN = 80;
 
+// Horizontal bars: visitors per feature, grouped by area of the app.
 function FeatureChart({ data }: { data: Features }) {
   const { features, visitors: allVisitors } = data;
   const counts = FEATURE_GROUPS.flatMap(({ items }) => items.map(([event]) => features[event]?.visitors ?? 0));
@@ -423,6 +426,7 @@ function ChartCard({
   );
 }
 
+// The tab: "online now", the visits card and the features card.
 function AdminUsage({ password, onAuthFailed }: { password: string; onAuthFailed: () => void }) {
   const [visitsFrame, setVisitsFrame] = useState<TimeFrame>(DEFAULT_FRAME);
   const [featuresFrame, setFeaturesFrame] = useState<TimeFrame>(DEFAULT_FRAME);

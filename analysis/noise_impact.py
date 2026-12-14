@@ -1,11 +1,38 @@
-"""Compute regulatory noise-impact zones via ns_pile_driving_noise_mapping
-(wrapped since it returns numpy/xarray/DataFrame, not HTTP-servable).
+"""
+Noise-impact zones for pile driving: the bridge between the website and
+the package ns_pile_driving_noise_mapping (kept by its own author).
+
+The package does the science (thresholds from its Excel workbook, noise
+levels from the sound model's transmission loss, zone shapes). This file
+turns the website's plain values into the package's params, runs it, and
+turns the result into JSON (for the map) or a download (zip or picture).
+
+Main functions (called from main.py):
+    list_options / list_parameter_info   hearing groups, impacts, metrics and
+                                         their help text, read from the workbook
+    weighting_reductions                 dB a weighting curve removes at a frequency
+    compute_impact                       zones for the map (JSON)
+    export_impact                        the same zones as a zipped Shapefile or
+                                         GeoPackage with a README, or a map picture
+
+Added on top of the package, all in this file: custom (user-typed)
+thresholds (_run_custom), noise mitigation systems (MITIGATION_SYSTEMS),
+source level formulas (PEAK_SPL_FORMULAS, SEL_STRIKE_FORMULAS), the
+"pairs" filter for the threshold grid, and a cache for the slow loads.
 
 The pile's location, date, source depth and frequency (the "scenario")
 are picked by the user; each needs a sound propagation model run, found
-or requested through analysis/sound_model.py. Requires the real package
-(a gitignored clone of Wilfried's repo at <repo>/noise_impact_code, or
-wherever NOISE_IMPACT_CODE_DIR points) -- no fallback if it's missing.
+or requested through analysis/sound_model.py.
+
+Requires the real package: a gitignored clone of the package's repo at
+<repo>/noise_impact_code (or wherever NOISE_IMPACT_CODE_DIR points),
+cloned from /home/shared/git/noise_impact_code.git. No fallback if missing.
+
+When the package changes, check what this file relies on: the imports
+below, the monkeypatched load_tl_model_output and PolarFieldInterpolator
+(caching), calculate_noise_impact's result keys (zone_data, df_th,
+ds_noisefield), create_impact_figure / PlotParams (map picture), and the
+workbook's Thresholds and Info sheets (_list_thresholds, _read_info_blocks).
 """
 
 import io
@@ -68,6 +95,8 @@ def _cache_put(cache: dict, key, value) -> None:
         cache.pop(next(iter(cache)))
 
 
+# Stand-in for the package's load_tl_model_output: same result, but kept in
+# memory per model run, so a second Run of the same scenario skips the load.
 def _cached_load_tl_model_output(tl_model_params):
     key = (
         os.path.normpath(str(tl_model_params.data_folder)),
@@ -97,6 +126,7 @@ _interpolator_cache: dict[tuple, object] = {}
 _interpolator_cache_lock = threading.Lock()
 
 
+# Stand-in for the package's PolarFieldInterpolator, cached the same way.
 def _cached_polar_field_interpolator(ds, src_lon, src_lat, *args, **kwargs):
     key = (
         float(src_lon),

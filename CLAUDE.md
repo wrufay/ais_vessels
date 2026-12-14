@@ -9,7 +9,7 @@
 - **Ask before anything privileged or outside this directory.** Before any
   action that needs admin privileges (e.g. `sudo`), modifies the system
   (installing system packages, changing system config/services), or changes
-  anything outside `/home/tchen/vessel-tracks`, explain what will be done and
+  anything outside this repo folder, explain what will be done and
   why, then wait for explicit confirmation before proceeding.
 - **Verify every change hands-on before delivering it.** After every change,
   actually exercise the affected feature end-to-end (e.g. open the app in a

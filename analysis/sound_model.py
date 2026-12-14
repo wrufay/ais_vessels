@@ -21,6 +21,11 @@ Limits for now: the ocean data has only January 2022
 too shallow, source below the seafloor) and fails the run with a message
 if it's not usable. To allow more dates, add the ocean files and widen
 DATE_RANGE.
+
+Preset sites (the Scenario tab's Site list) live in <RUNS_DIR>/presets.json,
+edited on the Admin page (Model runs tab). Live and preview share that file
+and the runs folder. A site's own run on DEFAULT_DATE is never deleted for
+age while the site exists (see pipeline/sound_model_runner.py).
 """
 
 import fcntl
@@ -93,7 +98,7 @@ RUNNER_STALE_S = 30
 MAX_QUEUE = 10
 
 # The preset sites before any were edited: written to PRESETS_FILE when it
-# doesn't exist yet. Their settings are the ones Jinshan's model runs used.
+# doesn't exist yet. Their settings are the ones the model's first test runs used.
 DEFAULT_PRESET_SITES = [
     dict(name="French Bank", lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
     dict(name="Sydney Bight", lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
@@ -123,6 +128,8 @@ def preset_sites() -> list[dict]:
     return sites if sites is not None else [dict(p) for p in DEFAULT_PRESET_SITES]
 
 
+# Writes the preset list in one go (temp file + rename), so a reader never
+# sees half a file.
 def _write_presets(sites: list[dict]) -> None:
     tmp = f"{PRESETS_FILE}.tmp"
     with open(tmp, "w") as f:
@@ -143,6 +150,8 @@ def _editing_presets():
         _write_presets(sites)
 
 
+# On backend start: writes DEFAULT_PRESET_SITES to presets.json if the file
+# is missing or broken, so the runner always has a list to keep runs by.
 def _start_presets_file() -> None:
     try:
         with open(PRESETS_FILE) as f:
@@ -574,6 +583,8 @@ def _clean_name(name: str, sites: list[dict], keep: str | None = None) -> str:
     return name
 
 
+# Index of the site with this name; LookupError (HTTP 404) if there is none.
+# rename/delete/move below all use it.
 def _find(sites: list[dict], name: str) -> int:
     for i, p in enumerate(sites):
         if p["name"] == name:

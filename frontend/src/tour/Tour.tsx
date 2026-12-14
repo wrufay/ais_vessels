@@ -8,6 +8,8 @@ import TourCallout from "./TourCallout";
 // the target once that settles, in case a step's onEnter opened a panel.
 const REPOSITION_DELAY_MS = 320;
 
+// The guided tour (the Tour button): dims the page, highlights one target at a
+// time and shows a callout. Steps are in steps.tsx; state in useTour.ts.
 function Tour({
   active,
   steps,

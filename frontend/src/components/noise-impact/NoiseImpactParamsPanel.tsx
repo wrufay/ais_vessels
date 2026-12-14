@@ -1,3 +1,13 @@
+// The noise-impact settings panel (left side), with three tabs:
+// - Scenario: where and when the pile is driven (preset site or any point
+//   picked on the map), date, source depth and frequency, and the sound model
+//   run status for those settings.
+// - Source: peak SPL and single-strike SEL (typed, or worked out from hammer
+//   energy and pile diameter), strikes and piles, noise mitigation system.
+// - Species: which hearing group x impact thresholds to check (ThresholdGrid),
+//   metrics, depth range, and the user's own custom thresholds.
+// State lives in useNoiseImpact.ts; this file is only the form. The Run button
+// sends it all to /api/noise-impact/compute; the results show in ImpactsPanel.
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import ClosePanelBtn from "../ClosePanelBtn";
 import PanelHeader from "../PanelHeader";
@@ -1271,6 +1281,7 @@ function SourceLevelField({
   );
 }
 
+// A labelled number box with an optional unit and error line.
 function NumberField({
   label,
   value,
@@ -1517,17 +1528,11 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "species", label: "Species" },
 ];
 
-// The noise-impact parameter panel -- Scenario / Source / Species, as
-// tabs (rather than the three-card side-by-side layout this replaced --
-// see wireframe.png), since a side panel is too narrow to lay them out
-// side by side. Tabs map 1:1 onto the backend's three param groups
+// The panel itself. Tabs, since a side panel is too narrow to show the three
+// groups side by side. They map onto the package's three param groups
 // (analysis/noise_impact.py -> TLModelParams / NoiseLevelParams /
-// ExposureAssessmentParams): Scenario picks which precomputed site to use
-// (site is a dropdown, not a map click -- see useNoiseImpact's module
-// docstring), Source is the pile driving source's properties, Species is
-// which thresholds (ThresholdGrid)/metrics/depth range to evaluate. Lives in the left SidePanel (Map.tsx) instead of a
-// modal so it can stay open alongside the Impacts results panel on the
-// right.
+// ExposureAssessmentParams). Lives in the left SidePanel (Map.tsx), not a
+// modal, so it stays open next to the Impacts results panel on the right.
 function NoiseImpactParamsPanel({
   sites,
   scenarioOptions,

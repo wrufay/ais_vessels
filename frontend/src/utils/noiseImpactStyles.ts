@@ -41,6 +41,8 @@ export const HEARING_GROUP_COLORS: Record<string, Shades> = {
 // one. Custom impacts have no seriousness, so they don't shade.
 const CUSTOM_COLORS = ["#000000", "#2f5bd3", "#f48fb1", "#5fd3a0", "#1e3a8a", "#b0b0b0"];
 
+// Colour of a zone: hearing group hue, shaded by impact; custom zones use
+// CUSTOM_COLORS by their custom_index.
 export function zoneColor(
   hearingGroup: string,
   impact: string,
@@ -59,6 +61,7 @@ export function zoneColor(
 // apart from the zone lines, which sit on a white edge instead.
 export const WEA_EDGE_COLOR = "#000000";
 
+// Line dash per impact type (undefined = solid), as in the package's plots.
 export const IMPACT_DASH: Record<string, number[] | undefined> = {
   TTS: [2, 4],
   "AUD INJ": [8, 4],

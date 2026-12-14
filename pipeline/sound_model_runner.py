@@ -101,6 +101,7 @@ PRESET_DATE = "20220115"
 CLEAN_UP_EVERY_S = 3600
 
 
+# Server time as text, for logs and status files.
 def now() -> str:
     return dt.datetime.now().isoformat(timespec="seconds")
 
@@ -109,6 +110,7 @@ def log(msg: str) -> None:
     print(f"{now()}  {msg}", flush=True)
 
 
+# A JSON file's contents, or None if it is missing or half-written.
 def read_json(path: str) -> dict | None:
     try:
         with open(path) as f:
@@ -125,6 +127,7 @@ def write_json(path: str, data: dict) -> None:
     os.replace(tmp, path)
 
 
+# Writes <runs>/runner_alive: the backend's proof that the runner is on.
 def heartbeat(runs: str, jobs: list[str], args, since: str) -> None:
     write_json(f"{runs}/runner_alive", {
         "pid": os.getpid(), "since": since, "updated": now(),
@@ -393,6 +396,7 @@ def do_deletes(runs: str, work: str, active) -> bool:
     return handled
 
 
+# Creates the file if needed and sets its time to now.
 def touch(path: str) -> None:
     with open(path, "a"):
         pass
@@ -475,10 +479,13 @@ def stop_run(run: Run) -> None:
     log(f"{run.job_id}: cut off")
 
 
+# Turns Ctrl+C / kill into KeyboardInterrupt, so main's clean-up runs.
 def stop_on_signal(signum, frame):
     raise KeyboardInterrupt
 
 
+# Reads the options, then loops forever: start queued jobs, follow running
+# ones, delete marked runs, and clean up by age about once an hour.
 def main() -> None:
     # Set both by hand: a process started in the background by a script
     # ignores SIGINT, and SIGTERM would otherwise end it without stopping

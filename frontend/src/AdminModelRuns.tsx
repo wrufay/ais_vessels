@@ -62,6 +62,7 @@ const totalBytes = (runs: ModelRun[]) => runs.reduce((sum, r) => sum + r.size_by
 
 const settingsText = (r: ModelRun) => `${formatDay(r.date)} · ${r.src_depth} m · ${r.src_freq} Hz`;
 
+// The tab: preset sites, then the runs list with sizes and delete mode.
 function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFailed: () => void }) {
   const [runs, setRuns] = useState<ModelRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);

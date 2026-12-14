@@ -36,7 +36,7 @@ services:
       # the noise GeoTIFFs live only in the live folder (most are not in
       # git), so read them from there rather than keeping a second copy
       - /home/shared/vessel-tracks/pipeline/noise_data:/app/pipeline/noise_data:ro
-      # this clone's own copy of Wilfried's package (see docker-compose.yml)
+      # this clone's own copy of the noise impact package (see docker-compose.yml)
       - ./noise_impact_code:/app/noise_impact_code:ro
       # sound model runs for noise impact (see docker-compose.yml)
       - /home/shared/soundModelRuns:/home/shared/soundModelRuns

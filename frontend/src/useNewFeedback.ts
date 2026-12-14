@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 
+// true while any feedback has status New (/api/feedback/new).
 export function useNewFeedback(api: string, recheck: unknown): boolean {
   const [hasNew, setHasNew] = useState(false);
 

@@ -1,97 +1,110 @@
 # Development
 
-Architecture, conventions, and maintenance notes for whoever's working on
-this next — human or AI. For setup/run instructions, see [README.md](README.md).
+Code layout, conventions, and how to add common things. For running and
+deploying, see [DEPLOYMENT.md](DEPLOYMENT.md); for the data, [DATA.md](DATA.md).
 
-## Architecture
+## Layout
 
-- **`frontend/`** — React + TypeScript + Vite, Tailwind CSS v3, OpenLayers
-  for the map. `Map.tsx` is the main stateful component; most of
-  `components/*.tsx` are controlled children that receive state/handlers as
-  props rather than managing their own (see "Frontend conventions" below).
-- **`main.py`** — FastAPI backend. Talks to Postgres/TimescaleDB via
-  `psycopg2`. Requires `DATABASE_URL` (no default).
-- **`mock_api/`** — a second FastAPI app serving the same endpoint shapes
-  from a local SQLite snapshot, so frontend work doesn't need the real DB.
-  **Must be kept in sync with `main.py`'s endpoints** — when you add/change
-  a route in `main.py`, mirror it here too. See `mock_api/README.md`.
-- **`analysis/`** — shared logic (`noise.py`, `plots.py`, `noise_impact.py`)
-  imported by both `main.py` and `mock_api/main.py`, so noise rendering,
-  region-stats plotting, and noise-impact zone calculation behave
-  identically regardless of which backend is running. See
-  `analysis/README.md`.
-- **`pipeline/`** — standalone ingestion/conversion scripts, run manually or
-  via cron, not part of the request/response path. See `pipeline/README.md`.
-- **`docker-compose.yml`** — orchestrates `db` (TimescaleDB), `backend`
-  (`main.py`), `frontend` as separate services.
+| Folder / file | What it is |
+|---|---|
+| `main.py` | FastAPI backend: every `/api/...` route. Small routes do their work here; bigger logic is in `analysis/` |
+| `analysis/` | backend logic: charts and heat maps (`plots.py`), noise overlay (`noise.py`), depth (`bathymetry.py`), noise impact (`noise_impact.py`, `sound_model.py`). See [analysis/README.md](analysis/README.md) |
+| `frontend/` | React + TypeScript + Vite, Tailwind CSS, OpenLayers map. See [frontend/README.md](frontend/README.md) |
+| `pipeline/` | scripts run outside the web app: data loading, file conversion, the sound model runner. See [pipeline/README.md](pipeline/README.md) |
+| `docker/` | backend Dockerfile, `init.sql` (tables for a brand-new db) |
+| `docker-compose.yml` | live site: db + backend + frontend |
+| `docker-compose.preview.yml` | preview site: backend + frontend, uses the live db |
+| `noise_impact_code/` | gitignored clone of the `ns_pile_driving_noise_mapping` package (`/home/shared/git/noise_impact_code.git`) |
+
+Every Python file starts with a docstring saying what it does and how to
+run it. Every frontend file starts with a comment saying what it is.
+
+## How a request flows
+
+1. The browser loads the React app from nginx (frontend container).
+2. The app calls `/api/...`. In production nginx passes those to the
+   backend container. In development the Vite dev server calls the
+   backend at `VITE_API_URL` directly.
+3. `main.py` checks the request (pydantic models), queries the db with
+   `query()` (small results) or `query_df()` (millions of rows, straight
+   into pandas), and calls `analysis/` for the heavy work.
+
+## Conventions
+
+- **Frontend state**: `Map.tsx` owns almost all state. Panels in
+  `components/` get values and handlers as props, so changes can be
+  traced from one place. Bigger features keep their state in a hook
+  (`useNoiseImpact.ts`, `useNoiseLayer.ts`, ...) that `Map.tsx` calls.
+- **OpenLayers callbacks** (styles, click handlers) run outside React and
+  can't see state. Use `useStateRef` (state + a ref that mirrors it) and
+  read the ref there.
+- **Colours**: all in `frontend/src/data/colors.json`, read by both the
+  frontend and `analysis/plots.py`. Noise-impact zone colours are in
+  `frontend/src/utils/noiseImpactStyles.ts`.
+- **Dark mode**: Tailwind `dark:` classes on every colour
+  (`text-slate-600 dark:text-slate-300`). Native inputs also need
+  `[color-scheme:light] dark:[color-scheme:dark]`.
+- **UI text**: short. One fact and, if needed, one hint. Must fit the
+  288 px side panel.
+- **Pipeline scripts**: docstring with **Input / Output / Commands to
+  run**. Scripts are safe to stop and rerun (they skip what is done).
+- **Errors from analysis code**: raise `ValueError` for bad user input
+  (the route turns it into HTTP 400) and `RuntimeError` for server-side
+  problems (500 or 503).
+- **Tests**: there is no automated test suite. Check each change by
+  using the feature on the local test server (see DEPLOYMENT.md), and run
+  `npx tsc --noEmit` in `frontend/`.
+
+## How to add common things
+
+- **A new backend file** `analysis/x.py`: import it in `main.py` (the
+  `sys.path` line already covers `analysis/`) and add
+  `COPY analysis/x.py analysis/x.py` to `docker/backend.Dockerfile`.
+  Without the COPY line the deployed backend crashes on start.
+- **A new API route**: add it in `main.py` under the right section, with a
+  one-line comment saying which frontend file calls it.
+- **A new table or column**: add it to `docker/init.sql` (new databases)
+  *and* run it at start-up in `main.py`'s `lifespan` with
+  `IF NOT EXISTS` (the live db already exists). The preview shares the
+  live db, so the change must not break the older live code.
+- **Count a new feature on the Usage tab**: add the event name to
+  `UsageRequest` in `main.py` and `UsageEvent` in `frontend/src/usage.ts`,
+  call `trackUsage("name")`, and add a label to `FEATURE_GROUPS` in
+  `frontend/src/AdminUsage.tsx`.
+- **A new noise variable**: see [pipeline/noise_dev.md](pipeline/noise_dev.md).
+- **A new preset site** for the Impacts panel: no code change. Admin page
+  → Model runs → Preset sites.
+- **More dates for the sound model**: needs more ocean data in the model
+  folder first, then widen `DATE_RANGE` in `analysis/sound_model.py`.
+- **A new region** (Critical Habitat / Wind Energy Area): edit
+  `frontend/src/data/cha_regions.json` or `wea_regions.json` (GeoJSON,
+  editable in QGIS).
+- **A new mooring**: add a line to `frontend/src/data/moorings.ts`.
+- **A new version of the noise impact package**: fetch it in your clone, test on
+  the local test server (the module docstring of
+  `analysis/noise_impact.py` lists what the site relies on), then move the
+  site folders' clones to that commit when deploying.
 
 ## Known gotchas
 
-- **This machine has two Docker installs** — a snap-installed one
-  (`/snap/bin/docker`) and whatever plain `docker` resolves to in `PATH`.
-  If `docker ps` shows nothing despite a container clearly running, you're
-  probably talking to the wrong one — try `/snap/bin/docker` directly.
-- **Don't edit a script/server while it's already running.** Bash reads a
-  `for` loop's body into memory once, so editing a running loop's script
-  file has no effect on that invocation. Similarly, `uvicorn` without
-  `--reload` won't pick up code changes — restart it.
-- **`venv`'s console scripts have a stale shebang** from before this repo
-  was renamed. Invoke `uvicorn` as `python -m uvicorn`, not the bare
-  `uvicorn` command, or it can fail or pick up the wrong interpreter.
-- **Noise GeoTIFFs in `pipeline/noise_data/` are deliberately git-tracked**,
-  despite being generated output — see git history around "chore: update
-  .gitignore to commit the converted monthly geotiff files."
-- **Noise impact needs the sound model runner.** Each pile location,
-  date, source depth and frequency needs a sound propagation model run.
-  The backend only queues it in `/home/shared/soundModelRuns`;
-  `pipeline/sound_model_runner.py` must be running on the host to do it
-  (see `pipeline/README.md`). Without it, settings that were run before
-  still work, and new ones say "Model runner is off".
-- **The noise impact map picture needs two shared folders.** The backend
-  mounts `/home/shared/natural_earth` (coastline and land files, Natural
-  Earth 10m, downloaded once) and `/home/shared/WEA_shapefiles` (wind
-  energy area outlines). `CARTOPY_DATA_DIR` points cartopy at the first
-  one; without it, cartopy tries to download those files from the
-  internet the first time it draws a map. Both folders must exist before
-  the backend starts.
-- **The `ais` database is canonical.** `ais_v2` was a temporary database
-  created for a one-time vessel static-info backfill (June 2026); its data
-  has since been merged into `ais`. Don't point anything at `ais_v2`.
-
-## Frontend conventions
-
-- **Dark mode**: Tailwind `darkMode: "class"`. Theme state lives in the
-  `useTheme()` hook (`frontend/src/useTheme.ts`) — respects OS preference
-  by default, a manual toggle overrides and persists to `localStorage`.
-  New UI should follow the same pairing convention already used throughout
-  (`text-slate-600 dark:text-slate-300`, `bg-white dark:bg-slate-900`, etc.)
-  rather than introducing new color choices.
-- **State ownership**: `Map.tsx` owns most app state; child components
-  (`IconBar.tsx`, `SidePanel.tsx`, etc.) receive it as props rather than
-  reading global state themselves — keeps state changes traceable from one
-  place instead of scattered across components.
-- Native form controls (`<input type="date">`, etc.) need explicit text
-  color and `[color-scheme:light] dark:[color-scheme:dark]` — Tailwind's
-  `dark:bg-*` alone doesn't fix browser-rendered chrome like the calendar
-  icon or default text color.
-
-## Pipeline conventions
-
-- Every script's module docstring follows the same shape: **Input: /
-  Output: / Commands to run:** (see `ingest_csv.py` as the reference).
-  Keep new scripts consistent with this instead of inventing new section
-  names.
-- Scripts are resumable by design — either via the `ingestion_log` table
-  (DB ingestion scripts) or skip-if-output-exists (file conversion
-  scripts) — so they're safe to interrupt and rerun.
-- One-time/completed scripts (migrations, one-off fixes) get removed from
-  the working tree once their job is done — they stay recoverable via git
-  history, no need to keep them around as dead code.
-
-## Maintenance
-
-- Personal dev notes/journal live in a **separate private repo**
-  (`dfo-notes` on GitHub), not in this repo — keep it that way, don't let
-  dated journal-style notes accumulate back into `markdown/`.
-- When `main.py` gains/changes an endpoint, update `mock_api/main.py` to
-  match (see "Architecture" above).
+- **Two Docker installs** on this machine: snap (`/snap/bin/docker`, the
+  one running the site) and possibly another in `PATH`. If `docker ps`
+  shows nothing, try `/snap/bin/docker`. Snap Docker can only see folders
+  under `/home` (not `/tank`, not `/tmp`).
+- **Docker group**: a login session older than your group membership
+  needs `sg docker -c "..."`.
+- **Restart what you edit**: a running bash loop or a uvicorn without
+  `--reload` does not see file changes.
+- **A sample of the noise GeoTIFFs is in git** on purpose (a few
+  frequency/depth combos, so a fresh clone can show something). The live folder has the full set as
+  untracked or changed files; don't untrack or "clean" them.
+- **Noise impact needs the sound model runner.** Without it, existing runs
+  still work and new settings say "Model runner is off".
+- **The map picture download** needs `/home/shared/natural_earth` and
+  `/home/shared/WEA_shapefiles` mounted, and `CARTOPY_DATA_DIR` set;
+  otherwise cartopy tries to download coastlines from the internet.
+- **The browser pane / some remote sessions have no WebGL**: the map's
+  dot layers use WebGL, so the map can look empty there. Use a normal
+  browser.
+- **Dates are UTC** everywhere in the AIS data and track times. The Usage
+  tab counts days in Halifax time.

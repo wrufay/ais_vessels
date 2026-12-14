@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+// One step of the guided tour (see steps.tsx).
 export interface TourStep {
   /** Stable key, also used as the React key so callout re-mounts (and re-animates) per step. */
   id: string;

@@ -100,6 +100,11 @@ const impactsIcon = (
   </svg>
 );
 
+// The permanent bar down the left edge of the map: one button per panel
+// (Tracks, Moorings, Regions, Map, Impacts), the region buttons (Analyse,
+// All traffic, Heat map, Clear), Measure, the tour, the speed legend and the
+// light/dark switch. Feedback and Admin are separate buttons on the map
+// (Map.tsx). Open/closed state lives in Map.tsx.
 function IconBar({
   showVesselPanel,
   showRegionPanel,

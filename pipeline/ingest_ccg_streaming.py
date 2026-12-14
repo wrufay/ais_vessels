@@ -17,9 +17,17 @@ vessels), tagged source='CCG_terrestrial'.
 Command to run:
     python pipeline/ingest_ccg_streaming.py
 
-No flags -- takes no arguments. Intended to be invoked periodically (e.g.
-cron), same as the noise pipeline's resumable scripts -- it does one pass
-over whatever is new and exits; there is no daemon loop.
+No flags -- takes no arguments. It does one pass over whatever is new and
+exits; there is no daemon loop. On the server a cron job runs it
+regularly.
+
+How it resumes: ingestion_log stores, per file, how many rows were read so
+far, so each run only reads the new rows of a file that is still growing.
+A file that can't be opened yet (half-written) is skipped and tried again
+on the next run. Each run ends with one "Done." line in the log.
+
+Only the Scotian Shelf box below is kept, and only real ship MMSIs are
+shown by the app (main.py filters 200000000-799999999).
 """
 
 import glob
@@ -59,6 +67,7 @@ def get_cursor(conn, filename: str) -> int:
         return row[0] if row else 0
 
 
+# Saves how many rows of this file are now loaded (commits right away).
 def set_cursor(conn, filename: str, count: int) -> None:
     with conn.cursor() as cur:
         cur.execute(

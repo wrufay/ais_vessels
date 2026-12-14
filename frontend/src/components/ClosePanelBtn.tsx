@@ -1,3 +1,4 @@
+// Small close / collapse button: a cross, or a chevron pointing right or left.
 function ClosePanelBtn({
   onClick,
   displayType = "chevron",

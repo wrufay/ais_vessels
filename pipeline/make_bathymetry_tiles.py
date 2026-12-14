@@ -126,6 +126,8 @@ class Grid:
         return d, s
 
 
+# Opens the two depth files (memory-mapped, read lazily) and returns a Grid
+# for each, with a function from lon/lat to that file's row/column.
 def open_sources(src_dir):
     nl_xy = Transformer.from_crs("EPSG:4326", NL_PROJ, always_xy=True)
     nl = netcdf_file(os.path.join(src_dir, NL_FILE), "r", mmap=True)  # opened once, read lazily
@@ -240,6 +242,7 @@ def make_block(sources, z, bx, by, x_max, y_max, dst, overwrite, quality):
     return written, nx_t * ny_t - len(todo)
 
 
+# Reads the options and makes the tiles zoom by zoom (or only counts them).
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--src", default=SRC_DIR, help="folder with the two .nc files")

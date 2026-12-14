@@ -69,6 +69,7 @@ const CATEGORY_CLASS: Record<string, string> = {
   other: "bg-purple-100 text-purple-700",
 };
 
+// Trash can icon, shared with the Admin page tabs.
 export const trashIcon = (
   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 6h18" />
@@ -78,6 +79,7 @@ export const trashIcon = (
   </svg>
 );
 
+// The admin password is kept in sessionStorage: gone when the tab closes.
 export function readStoredPassword(key: string): string {
   try {
     return sessionStorage.getItem(key) ?? "";
@@ -155,6 +157,9 @@ export function PasswordForm({
   );
 }
 
+// The feedback inbox: every submission, newest first, with status changes and
+// delete. Shown on its own at /feedback-inbox (asks for the password), or as
+// the first tab of /admin (adminPassword given, no login form of its own).
 function FeedbackInbox({
   adminPassword,
   onAuthFailed,

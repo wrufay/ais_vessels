@@ -34,7 +34,8 @@ del TYPE_COLORS["search & rescue"]
 ORDERED_TYPES = ["cargo", "tanker", "fishing", "passenger",
                  "search and rescue vessel", "other", "unknown"]
 
-# AIS ship-type code ranges -> label. Shared by main.py and mock_api/main.py
+# AIS ship-type code ranges -> label, used by main.py (Analyse). The frontend's
+# classifyType (frontend/src/utils/mapStyles.ts) uses the same ranges.
 TYPE_CATEGORIES = {
     "cargo":                    range(70, 80),
     "tanker":                   range(80, 90),
@@ -130,12 +131,12 @@ def _ship_time_seconds(df: pd.DataFrame, lon_bins: np.ndarray, lat_bins: np.ndar
     """Seconds ships spent in each grid cell. Rows are latitude (south
     first), columns longitude.
 
-    Based on Xu's vessel density code (/home/shared/vesselDensityEstimation):
+    Based on the vessel density code in /home/shared/vesselDensityEstimation:
     each ship's pings are joined in time order and the time of each leg is
     shared out along the line between them. Unlike counting pings, this does
     not depend on how often ships report, so data from different AIS
     providers can be compared. Legs with an impossible speed are skipped:
-    over 90 kn for gaps up to 10 min (Xu's 60 kn x 1.5), over 30 kn for
+    over 90 kn for gaps up to 10 min (that code's 60 kn x 1.5), over 30 kn for
     longer gaps.
     """
     # Plain arrays of only the needed columns: copying the whole DataFrame

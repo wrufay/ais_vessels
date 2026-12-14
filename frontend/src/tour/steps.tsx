@@ -1,5 +1,6 @@
 import type { TourStep } from "./types";
 
+// What a tour step may do to the page (open the panel it talks about).
 export interface TourActions {
   openVesselPanel: () => void;
   openMooringPanel: () => void;

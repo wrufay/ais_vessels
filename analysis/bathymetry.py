@@ -67,6 +67,7 @@ def _load() -> dict:
         return _files
 
 
+# Index of the grid cell nearest to value, for an evenly spaced axis.
 def _nearest(coords, value) -> int:
     return int(round((value - coords[0]) / (coords[1] - coords[0])))
 

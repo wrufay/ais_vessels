@@ -17,6 +17,7 @@
 import chaFeatures from "./cha_regions.json";
 import weaFeatures from "./wea_regions.json";
 
+// A region in the app: its name and its GeoJSON shape.
 export interface PresetRegion {
   name: string;
   geojson: object;

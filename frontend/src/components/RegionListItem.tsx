@@ -1,5 +1,7 @@
 import ClosePanelBtn from "./ClosePanelBtn";
 
+// One region in the Regions panel list: tick box, name, coloured type tag,
+// and (for uploaded or drawn regions) a remove cross.
 function RegionListItem({
   label,
   dotColor,

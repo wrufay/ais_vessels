@@ -60,6 +60,8 @@ async function failText(r: Response, what: string): Promise<string> {
   return `Couldn't ${what} (${r.status}).`;
 }
 
+// The section: site list with rename, move to top, run and delete, plus an
+// add form. Polls while a site's run is waiting or running.
 function AdminPresetSites({
   password,
   onAuthFailed,

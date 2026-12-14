@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { useDragResize } from "../useDragResize";
 
+// Side panel widths in px; the user can drag the edge between min and max.
 export const PANEL_MIN_WIDTH = 240;
 export const PANEL_MAX_WIDTH = 480;
 export const PANEL_DEFAULT_WIDTH = 288;
 
+// A panel that slides in from the left or right edge, with a drag handle
+// to resize it. Every feature panel (Tracks, Regions, Layers, ...) sits in one.
 function SidePanel({
   open,
   children,

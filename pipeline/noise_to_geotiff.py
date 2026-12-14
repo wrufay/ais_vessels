@@ -251,6 +251,7 @@ def convert_monthly(
         dst.write(grid, 1)
 
 
+# Reads the options and converts each day (or month) not done yet.
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,

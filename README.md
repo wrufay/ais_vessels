@@ -1,68 +1,79 @@
-# Docs
+# Vessel Tracks
 
-Web interface to test decoded AIS data ingestion pipeline end-to-end, hosted locally on the DFO network via Docker.
+A web map for DFO staff, run on one server on the DFO network. It shows:
 
+- **Tracks**: where each ship went (AIS data), split into trips.
+- **Regions**: pick or draw an area, then Analyse (charts), All traffic
+  (every ship's dots) or Heat map (time ships spent per area).
+- **Moorings**: AMAR acoustic recorder locations.
+- **Map / Layers**: basemaps, seabed depth, and ocean noise model maps
+  (vessel, wind, combined noise).
+- **Impacts**: pile-driving noise impact zones per marine species group,
+  from a sound propagation model run for the chosen point and date.
+- **Feedback** from users, and an **Admin** page (feedback inbox, usage
+  counts, sound model runs).
 
-## Requirements
+Addresses on the DFO network:
 
-- Docker
-- Python 3.10+
-- Access to the DFO network
+| Site | Address | What it is |
+|---|---|---|
+| Live | `http://<server>` (port 80) | the approved version |
+| Preview | `http://<server>:8888` | next version, for team review before it goes live |
+| Admin | `http://<server>/admin` | password in the live folder's `.env` |
 
-## Setup
+`<server>` is the server's address on the DFO network (ask the team).
 
-**1. Add yourself to the docker group (one-time)**
-```bash
-sudo usermod -aG docker $USER
+## Which document to read
+
+| You want to... | Read |
+|---|---|
+| Take over the project: what is running, what is open | [HANDOFF.md](HANDOFF.md) |
+| Deploy, restart, roll back, or fix the running site | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Know what is in the database and where data comes from | [DATA.md](DATA.md) |
+| Change the code: layout, conventions, how to add things | [DEVELOPMENT.md](DEVELOPMENT.md) |
+| Known limits worth fixing later | [CONCERN.md](CONCERN.md) |
+| Load or convert data (scripts) | [pipeline/README.md](pipeline/README.md) |
+| Backend logic modules | [analysis/README.md](analysis/README.md) |
+| Frontend files and style rules | [frontend/README.md](frontend/README.md) |
+
+## How it is built
+
 ```
-Log out and back in. Until then, prefix docker commands with `sg docker -c "..."`.
+browser ── nginx (frontend container: React + OpenLayers)
+              │  /api/...
+              ▼
+           FastAPI backend (main.py + analysis/*.py)
+              │
+              ├── PostgreSQL + TimescaleDB (db container): AIS positions, ships,
+              │     feedback, usage counts
+              ├── noise GeoTIFFs, seabed depth files, map tiles (folders)
+              └── sound model runs in /home/shared/soundModelRuns
+                    ▲
+                    └── pipeline/sound_model_runner.py (on the host, in tmux)
 
-**2. Set up `.env`** (repo root, gitignored — copy the var below into a
-new `.env` file)
-```
-PGDATA_PATH=./pgdata          # where Postgres stores its data; point at
-                               # external/mounted storage if needed
-```
-
-**3. Start the stack**
-```bash
-docker compose up --build -d
-```
-Frontend available at **http://localhost** or **http://142.2.83.73** from other DFO machines.
-
-**4. Install pipeline dependencies**
-```bash
-python -m venv venv
-source venv/bin/activate
-pip install -r pipeline/requirements.txt
+cron job ── pipeline/ingest_ccg_streaming.py ── loads new CCG AIS data
 ```
 
-**5. Load data**
-```bash
-python pipeline/ingest_csv.py /path/to/csv/dir --workers 4
-```
-Accepts CCG terrestrial and exactEarth satellite CSV formats. Resumable — already-processed files are skipped.
+All three services run in Docker (`docker-compose.yml`). The scripts in
+`pipeline/` run outside Docker.
 
-## Workflow
+## Set up from scratch (new machine)
 
-- Ingests decoded AIS data (.csv): compatible with exactEarth satellite and CCG terrestrial (untested)
+On the current server everything is already set up; see
+[DEPLOYMENT.md](DEPLOYMENT.md) instead.
 
-- Uses [DuckDB](https://duckdb.org) Python library to parse the large CSV files, saves into PostgreSQL database with [TimescaleDB](https://www.timescale.com) extension for faster querying.
-
-- Backend routing via FastAPI to access data and relay to frontend, where vessel tracks are visualized with React.js and [OpenLayers](https://openlayers.org) mapping library.
-
-- Containerized with Docker allowing database, backend and frontend to run as isolated services to keep data and development local to DFO network.
-
-- Noise-impact analysis (pile-driving injury/disturbance zones per hearing
-  group, at the two precomputed sites) wraps a vendored transmission-loss
-  modeling package — see `analysis/README.md` and, for how it runs with
-  zero setup outside the machine that has the real ~950MB dataset,
-  `mock_api/README.md`.
-
-## Mock API
-
-For frontend dev without the real Postgres DB running — serves real vessel
-data from a local SQLite snapshot instead. See [mock_api/README.md](mock_api/README.md)
-for setup.
-
-
+1. Install Docker and add yourself to the `docker` group
+   (`sudo usermod -aG docker $USER`, then log out and in; until then use
+   `sg docker -c "..."`).
+2. Clone the repo. Clone the noise impact package next to it (gitignored):
+   `git clone /home/shared/git/noise_impact_code.git noise_impact_code`.
+3. Make a `.env` file in the repo folder (gitignored):
+   ```
+   PGDATA_PATH=/absolute/path/to/pgdata      # where Postgres keeps its files
+   FEEDBACK_INBOX_PASSWORD=choose-a-password # for /admin and /feedback-inbox
+   ```
+4. Make sure the shared folders the backend mounts exist (see
+   `docker-compose.yml` and [DEPLOYMENT.md](DEPLOYMENT.md)).
+5. Start: `docker compose up --build -d`. The site is on port 80.
+6. Load data with the scripts in `pipeline/` (Python venv:
+   `python -m venv venv && venv/bin/pip install -r pipeline/requirements.txt`).

@@ -1,24 +1,38 @@
 """
-FastAPI backend - contains all API routes for the entire application.
+FastAPI backend: every /api/... route the website uses.
 
-Requires: TimescaleDB/Postgres via DATABASE_URL (no default, process
-needs DATABASE_URL to start). Docker sets this for you in
-docker-compose.yml, running locally - you set it yourself (see below).
+Sections below, in order: vessels (Tracks panel), regions (Analyse, All
+traffic, Heat map), noise overlay (Layers panel), depth and basemap tiles,
+noise impact (Impacts panel), feedback, Admin page (model runs, preset
+sites, usage counts). Heavy logic lives in analysis/*.py; this file mostly
+checks the request, queries the database and passes data on.
+
+Database: PostgreSQL + TimescaleDB, tables in docker/init.sql (ais_positions,
+vessels, ingestion_log, feedback, usage_events). The data is loaded by the
+scripts in pipeline/, never by this file.
+
+Environment variables:
+    DATABASE_URL             required, e.g. postgresql://postgres:postgres@db:5432/ais
+    CORS_ORIGINS             comma list of frontend addresses allowed to call the API
+    FEEDBACK_INBOX_PASSWORD  password for /feedback-inbox and /admin (unset = locked)
+    USAGE_SITE               "live" saves usage counts; anything else saves none
+    CARTOPY_DATA_DIR         coastline files for the noise impact map picture
+The compose files set all of these (password from the folder's .env).
 
 How to run
 ----------
-Inside Docker container:
-Run this command each time you make edits and wish to have the changes applied.
+In Docker (live and preview sites), rebuild after each change:
 
-    docker compose up -d --build backend
+    docker compose up -d --build --no-deps backend
 
-Locally (outside Docker):
-Run main.py locally to have changes automatically applied without rebuilding Docker
-image and restarting the container on each iteration.
+Locally, with auto-reload on save (needs a reachable database; see
+DEPLOYMENT.md for the local test server set-up used on this machine):
 
     DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ais \
-      venv/bin/uvicorn main:app --reload --port 8000
-Note: This requires `docker compose up db` running for Postgres.
+      python -m uvicorn main:app --reload --port 8000
+
+A new analysis/*.py file must also get a COPY line in
+docker/backend.Dockerfile, or the deployed backend fails to start.
 """
 
 import hmac
@@ -54,6 +68,8 @@ from sound_model import list_scenario_options, run_status as sound_model_run_sta
 DATABASE_URL: str = os.environ["DATABASE_URL"]
 
 
+# Runs one SQL query and returns its rows as dicts (column name -> value).
+# A new connection per call: simple, and fast enough for this site's traffic.
 def query(sql: str, params=None) -> list[dict]:
     with psycopg2.connect(DATABASE_URL) as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -127,6 +143,8 @@ ALTER TABLE feedback ADD CONSTRAINT feedback_status_check
 """
 
 
+# Runs once when the backend starts: makes sure the feedback and usage tables
+# exist and are up to date (safe to repeat; each statement is a no-op once done).
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     conn = psycopg2.connect(DATABASE_URL)
@@ -283,6 +301,7 @@ def track_path(lon, lat, x, y, bounds) -> list[list[list[float]]]:
     return [[[round(lon[i], 5), round(lat[i], 5)] for i in k] for k in kept]
 
 
+# True when a trip never really moved (see HARBOUR_MAX_SPREAD_M above).
 def in_harbour(x, y, sog) -> bool:
     spread = np.hypot(x.max() - x.min(), y.max() - y.min())
     return bool(spread <= HARBOUR_MAX_SPREAD_M and sog.max() < HARBOUR_MAX_SPEED_KN)
@@ -328,6 +347,7 @@ def get_vessel_route(
         sog = np.array([p["sog"] or 0 for p in points], dtype=float)
         x, y = track_metres(lon, lat)
 
+        # Whether the gap before ping i ends a trip (see TRIP_SPLIT_* above).
         def ends_trip(i):
             moved = np.hypot(x[i] - x[i - 1], y[i] - y[i - 1])
             return moved < TRIP_SPLIT_MOVE_M or points[i]["time"] - points[i - 1]["time"] > TRIP_SPLIT_GAP_SECONDS
@@ -362,6 +382,7 @@ def get_vessel_route(
 
 # --- REGIONS ---
 
+# Body of the three region routes: the drawn or picked shape and the days.
 class RegionRequest(BaseModel):
     polygon: dict  # GeoJSON polygon
     start: str
@@ -656,6 +677,8 @@ class NoiseImpactScenario(BaseModel):
     src_freq: float
 
 
+# Calls a sound_model.py function, turning its errors into HTTP errors:
+# ValueError = bad settings (400), RuntimeError = runner off / queue full (503).
 def _scenario_errors(fn, *args):
     try:
         return fn(*args)
@@ -854,6 +877,8 @@ class FeedbackDeleteRequest(BaseModel):
     ids: Annotated[list[int], Field(min_length=1, max_length=1000)]
 
 
+# Every admin route calls this first, with the X-Inbox-Password header.
+# compare_digest takes the same time for any wrong guess (no timing hints).
 def check_inbox_password(password: str | None):
     if not FEEDBACK_INBOX_PASSWORD:
         raise HTTPException(status_code=503, detail="Feedback inbox password is not configured on the server")
@@ -974,6 +999,7 @@ def _preset_site_change(change):
         raise HTTPException(status_code=503, detail=str(e))
 
 
+# the Site list with each site's run state (ready, running, failed, ...)
 @app.get("/api/preset-sites")
 def get_preset_sites(x_inbox_password: str | None = Header(None)):
     check_inbox_password(x_inbox_password)
@@ -997,6 +1023,7 @@ def post_preset_site(req: PresetSiteAddRequest, x_inbox_password: str | None = H
     return {"sites": list_preset_sites(), "run_error": run_error}
 
 
+# renames a site; its point, depth and frequency stay as they are
 @app.post("/api/preset-sites/rename")
 def post_preset_site_rename(req: PresetSiteRenameRequest, x_inbox_password: str | None = Header(None)):
     check_inbox_password(x_inbox_password)
@@ -1040,6 +1067,9 @@ USAGE_SAVED = os.environ.get("USAGE_SITE") == "live"
 USAGE_TZ = "America/Halifax"
 
 
+# One usage event. To count a new feature: add its name here and to UsageEvent
+# in frontend/src/usage.ts, call trackUsage("<name>") where it is used, and add
+# a label to FEATURE_GROUPS in frontend/src/AdminUsage.tsx.
 class UsageRequest(BaseModel):
     visitor: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     event: Literal[

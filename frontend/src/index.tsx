@@ -1,3 +1,4 @@
+// Entry point of the frontend: picks which page to show from the URL path.
 import { createRoot } from 'react-dom/client';
 import AdminPage from './AdminPage';
 import App from './App';

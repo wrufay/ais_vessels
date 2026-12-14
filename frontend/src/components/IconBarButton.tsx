@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+// One round button with a small label above it, in the left IconBar.
 function IconBarButton({
   label,
   title,

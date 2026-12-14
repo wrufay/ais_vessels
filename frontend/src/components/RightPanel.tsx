@@ -1,3 +1,5 @@
+// NOT USED anywhere right now (nothing imports it): an older resizable right
+// panel, replaced by SidePanel. Safe to delete.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 const MAX_WIDTH = 600;

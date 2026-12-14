@@ -1,6 +1,8 @@
 const boxClass =
   "bg-[#fcfffd]/60 dark:bg-slate-900/60 rounded-sm px-1.5 py-0.5 text-xs text-slate-600 dark:text-slate-300 font-inter";
 
+// Bottom-left readout of the lat/lon (and water depth) under the mouse, with
+// the noise-impact zone names under it when there are any.
 function CursorCoordinates({
   lat,
   lon,

@@ -1,56 +1,48 @@
 # Pipeline
 
-Standalone ingestion/conversion scripts. Not part of the request/response
-path — run manually or via cron. See [DEVELOPMENT.md](../DEVELOPMENT.md)
-for the shared docstring convention and resumability pattern these follow.
+Scripts that run outside the web app: loading data, converting files, and
+running the sound model. Each script's docstring has its **Input / Output /
+Commands to run**. All are safe to stop and run again: they skip what is
+already done.
+
+Python packages: `pip install -r pipeline/requirements.txt` into a venv
+(the live folder has one at `/home/shared/vessel-tracks/venv`). The
+database scripts use `DATABASE_URL`, default
+`postgresql://postgres:postgres@localhost:5432/ais` (the live db).
 
 ## Scripts
 
-- **`ingest_csv.py`** — bulk-loads decoded AIS CSVs (exactEarth satellite,
-  CCG terrestrial) into `ais_positions`/`vessels`. The main/original
-  ingestion path.
-- **`ingest_ccg_streaming.py`** — pulls CCG's live terrestrial AIS feed
-  (NetCDF, continuously growing) into the same tables. Runs via cron every
-  5 minutes:
-  ```
-  */5 * * * * cd <repo> && venv/bin/python3 pipeline/ingest_ccg_streaming.py >> pipeline/ccg_ingest.log 2>&1
-  ```
-- **`noise_to_geotiff.py`** — converts the ocean noise model's daily
-  NetCDFs into GeoTIFFs the backend serves as map overlays. Slow (sshfs
-  network reads, ~2h for a full combo) — run in tmux/background.
-- **`make_bathymetry_tiles.py`** — makes zoom 11–12 map tiles from the
-  seabed depth files in `/home/shared/bathymetry`, to fill the zoom levels
-  Esri's Ocean basemap doesn't have offshore. Output goes to `bathy_tiles/`
-  (gitignored).
-- **`sound_model_runner.py`** — runs the sound propagation model
-  (`/tank/projects/csrf/soundpropagation_app/codes/run_model.py`) for the
-  app's noise-impact Scenario tab, up to 2 runs at once, each under a
-  12 GB memory cap (a run peaks at about 3 GB on the shelf, about
-  8.2 GB at Sydney Bight).
-  The backend queues jobs in `/home/shared/soundModelRuns/queue/`; full
-  runs go to `/tank/projects/csrf/soundpropagation_app/app_runs/`, and the
-  results the app reads are copied to `/home/shared/soundModelRuns/`
-  (snap docker can't see `/tank`). Must keep running for new runs to
-  happen, e.g. in tmux. One-time setup, then start:
-  ```
-  mkdir -p /home/shared/soundModelRuns/queue /tank/projects/csrf/soundpropagation_app/app_runs
-  tmux new -d -s soundmodel 'cd <repo> && python3 pipeline/sound_model_runner.py 2>&1 | tee -a /home/shared/soundModelRuns/runner.log'
-  ```
-  The backend container needs `/home/shared/soundModelRuns` mounted
-  read-write at the same path (see `docker-compose.yml`).
-  About once an hour it deletes runs (both copies) whose zones nobody has
-  shown or downloaded for 90 days, except each preset site's own run, and failed
-  runs 7 days after they failed. Change with `--keep-days` and
-  `--keep-failed-days` (0 = never).
+- **`ingest_ccg_streaming.py`**: loads CCG's shore-station AIS feed
+  (NetCDF files that keep growing) into `ais_positions` / `vessels`. A
+  cron job on the server runs it regularly. Each run prints one "Done."
+  line. A file it can't open yet is skipped and tried again next run.
+- **`ingest_csv.py`**: loads decoded AIS CSV files (exactEarth satellite or
+  CCG) into the same tables. Run by hand when new files arrive; check the
+  `source` tag afterwards (see DATA.md).
+- **`noise_to_geotiff.py`**: turns the ocean noise model's daily NetCDFs
+  into the GeoTIFFs the Layers panel shows. Slow (about 2 h per
+  frequency/depth combo over sshfs): run in tmux.
+  `run_combined_noise_all_combos.sh`, `run_vessel_noise_all_combos.sh` and
+  `run_wind_noise_all_combos.sh` loop over every combo. See
+  [noise_dev.md](noise_dev.md).
+- **`make_bathymetry_tiles.py`**: makes zoom 11-12 seabed tiles from
+  `/home/shared/bathymetry`, to fill zoom levels Esri's Ocean basemap
+  lacks offshore. Output `bathy_tiles/` (gitignored; the live folder has
+  them). Run once; only again if the depth files change.
+- **`sound_model_runner.py`**: runs the sound propagation model for the
+  Impacts panel. The backend drops job files in
+  `/home/shared/soundModelRuns/queue/`; this script, on the host, runs up
+  to 2 at once (12 GB memory cap each), keeps full runs in
+  `/tank/projects/csrf/soundpropagation_app/app_runs/`, and copies the
+  results the site reads to `/home/shared/soundModelRuns/`. About once an
+  hour it deletes runs nobody used for 90 days (never a preset site's own
+  run) and failed runs after 7 days. Must keep running: how to start it is
+  in DEPLOYMENT.md. Uses only the standard library.
 
-## Output
+## Output folders (gitignored, except a sample of noise_data)
 
-`noise_data/` — GeoTIFFs produced by `noise_to_geotiff.py`, one subfolder
-per (variable, frequency, depth) combo. Deliberately git-tracked (see
-DEVELOPMENT.md's "known gotchas").
-
-## To review
-
-- *(nothing flagged right now — this section is where "is this script still
-  needed" questions should get tracked as they come up, rather than
-  scattered across chat history)*
+- `noise_data/`: GeoTIFFs, one subfolder per variable/frequency/depth.
+- `bathy_tiles/`: seabed tiles.
+- `bathymetry/`: optional local copy of the depth files for a test
+  backend that can't see `/home/shared/bathymetry`.
+- `*.log`: script logs.

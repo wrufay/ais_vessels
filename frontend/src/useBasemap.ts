@@ -5,6 +5,7 @@ import type ImageTile from "ol/ImageTile";
 
 const API = import.meta.env.VITE_API_URL ?? "";
 
+// Basemaps offered in the Layers panel (all Esri tile services, free to use).
 export const BASEMAPS = [
   { id: "esri-street",     label: "World Street Map",    tooltip: "Road and transit detail for identifying ports and coastal features.",                                      url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",     maxZoom: 18, attributions: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a>' },
   { id: "esri-imagery",    label: "World Imagery",       tooltip: "Satellite photography for visualising real ocean and coastal conditions.",                                          url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",        maxZoom: 18, attributions: 'Tiles &copy; <a href="https://www.esri.com/">Esri</a>' },
@@ -30,6 +31,7 @@ export function basemapSource(bm: Basemap) {
     maxZoom: bm.maxZoom,
   });
 }
+// How many zoom levels lower the layer loads tiles, to fill gaps (see above).
 export const basemapPreload = (bm: Basemap) => (bm.fillGaps ? 3 : 0);
 
 const OCEAN = BASEMAPS.find((b) => b.id === "esri-ocean")!;

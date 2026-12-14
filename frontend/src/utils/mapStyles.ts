@@ -1,3 +1,6 @@
+// Map drawing styles and small helpers shared by Map.tsx and the panels:
+// OpenLayers styles, WebGL style expressions, colours, time formats.
+// Colours come from data/colors.json (see the note in data/vesselTypeColors.ts).
 import type { FeatureLike } from "ol/Feature";
 import { Style, Stroke, Fill, Icon } from "ol/style";
 import { TYPE_COLORS } from "../data/vesselTypeColors";
@@ -5,6 +8,8 @@ import sharedColors from "../data/colors.json";
 
 const REGION_COLORS: Record<string, string> = sharedColors.region;
 
+// AIS ship type code (e.g. 70) -> the app's type name (e.g. "cargo").
+// analysis/plots.py's classify_ship_type uses the same ranges.
 export function classifyType(code: string | number | null): string {
   const c = typeof code === "number" ? code : parseInt(String(code ?? ""), 10);
   if (Number.isNaN(c))
@@ -24,6 +29,7 @@ export function classifyType(code: string | number | null): string {
   return "unknown";
 }
 
+// "2026-09-25 06:12:00 UTC"
 export function formatTime(epochSeconds: number): string {
   return (
     new Date(epochSeconds * 1000).toISOString().replace("T", " ").slice(0, 19) +
@@ -45,6 +51,7 @@ export function formatTimeRange(start: number, end: number): string {
     : `${day(s)} ${hm(s)}\u2013${day(e)} ${hm(e)}`;
 }
 
+// Not used outside this file right now.
 export const EMPTY_STYLE = new Style({});
 
 // Single source of truth for the fast/mid/slow speed-based color scheme --
@@ -100,6 +107,8 @@ const ROUTE_TRACK_STYLE = {
   "circle-opacity": ["var", "dotOpacity"],
 };
 
+// WebGL style for the selected ship's track: dashed grey for "no signal"
+// gaps, the normal track style for the rest.
 export const ROUTE_WEBGL_STYLE = [
   {
     filter: ["==", ["get", "noSignal"], 1],
@@ -115,6 +124,7 @@ export const ROUTE_WEBGL_STYLE = [
 // WebGL style for the region track layer — mode 0=grey, 1=type, 2=speed, 3=per-vessel
 export const VESSEL_PALETTE: string[] = sharedColors.track.multiVessel;
 
+// Starting values for the All traffic dots (mode: 0 grey, 1 type, 2 speed, 3 per ship).
 export const REGION_WEBGL_VARIABLES = { mode: 0, dotSize: 4, dotOpacity: 0.6 };
 export const REGION_WEBGL_STYLE = {
   "circle-radius": ["var", "dotSize"],
@@ -140,6 +150,7 @@ export const REGION_WEBGL_STYLE = {
 };
 
 const _vesselCanvasCache: Record<string, HTMLCanvasElement> = {};
+// Not used anywhere right now (nor are lighten/darken below, except here).
 export function makeVesselCanvas(hex: string, radius: number, border?: string): HTMLCanvasElement {
   const key = `${hex}-${radius}-${border ?? ""}`;
   if (_vesselCanvasCache[key]) return _vesselCanvasCache[key];
@@ -187,6 +198,7 @@ export function darken(hex: string, amt: number): string {
 }
 
 const _mooringCanvasCache: Record<string, HTMLCanvasElement> = {};
+// The mooring map icon (and its panel preview), drawn on a canvas.
 export function makeMooringCanvas(highlighted: boolean, r = 10): HTMLCanvasElement {
   const key = `${highlighted ? "1" : "0"}-${r}`;
   if (_mooringCanvasCache[key]) return _mooringCanvasCache[key];
@@ -209,12 +221,10 @@ export function makeMooringCanvas(highlighted: boolean, r = 10): HTMLCanvasEleme
 
 const iconAnchor = { anchor: [0.5, 0.5] as [number, number], anchorXUnits: "fraction" as const, anchorYUnits: "fraction" as const };
 
-// The route line connecting a selected vessel's points. makeFeatureStyle()
-// below builds its own fast/mid/slow/start/end dot styles per call (since it
-// needs a caller-supplied radius/opacity) -- this is the one style that
-// doesn't vary, so it isn't rebuilt every time.
+// Not used anywhere right now (the track line is drawn with ROUTE_WEBGL_STYLE).
 export const ROUTE_LINE_STYLE = new Style({ stroke: new Stroke({ color: "#98c1d9", width: 2 }) });
 
+// Not used anywhere right now (tracks are drawn with ROUTE_WEBGL_STYLE).
 export function makeFeatureStyle(showStart: boolean, showEnd: boolean, radius = 5, opacity = 1) {
   const endRadius = Math.round(radius * 1.4);
   const fast  = new Style({ image: new Icon({ img: makeVesselCanvas(SPEED_STYLE.fill.fast, radius), ...iconAnchor, opacity }) });
@@ -245,6 +255,7 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+// Stroke and fill colours of a region type (CHA, WEA, Uploaded, Drawn).
 export function regionColor(type: string) {
   const stroke = REGION_COLORS[type] ?? REGION_COLORS.CHA;
   return {
@@ -269,6 +280,7 @@ export function setSelectedChaName(name: string | null) {
   _selectedChaName = name;
 }
 
+// (not used anywhere right now)
 export function getClickedChaNames(): Set<string> {
   return _clickedChaNames;
 }
@@ -290,6 +302,7 @@ export function chaFillStyle(feature: FeatureLike): Style {
   });
 }
 
+// Outline layer of preset/uploaded/drawn regions (see chaFillStyle above).
 export function chaOutlineStyle(feature: FeatureLike): Style {
   const c = regionColor(feature.get("regionType") as string);
   const name = feature.get("name") as string;
@@ -301,6 +314,7 @@ export function chaOutlineStyle(feature: FeatureLike): Style {
   });
 }
 
+// Not used anywhere right now.
 export function chaHoverStyle(feature: FeatureLike): Style {
   const c = regionColor(feature.get("regionType") as string);
   const selected = feature.get("name") === _selectedChaName;
@@ -310,6 +324,7 @@ export function chaHoverStyle(feature: FeatureLike): Style {
   });
 }
 
+// Name shown for a region the user drew on the map.
 export function drawnRegionLabel(geojson: object): string {
   const coords = (geojson as any)?.coordinates?.[0] as number[][] | undefined;
   if (!coords?.length) return "Drawn region";
@@ -318,6 +333,7 @@ export function drawnRegionLabel(geojson: object): string {
   ).join(", ") + (coords.length - 1 > 3 ? "…" : "");
 }
 
+// Saves a base64 PNG (an Analyse chart) as a file.
 export function downloadPlot(b64: string, name: string) {
   const a = document.createElement("a");
   a.href = `data:image/png;base64,${b64}`;

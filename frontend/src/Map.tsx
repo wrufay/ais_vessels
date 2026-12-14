@@ -78,9 +78,27 @@ import { useNewFeedback } from "./useNewFeedback";
 import { trackUsage } from "./usage";
 import Tour from "./tour/Tour";
 
+// The map page. ShipMap below owns almost all app state and the OpenLayers map;
+// the panels in components/ are mostly "controlled": they get values and
+// handlers as props from here (see DEVELOPMENT.md).
+//
+// Rough layout of ShipMap, top to bottom:
+// - state and refs (vessels, selected track, regions, panels, popups, ...)
+// - effects that load data (vessel list, CCG status, moorings) and keep
+//   map layers in step with state
+// - the one big map-setup effect (empty deps, runs once): makes every layer,
+//   the click / hover handlers and the popups. Code inside it reads state
+//   through refs (useStateRef), since it never re-runs.
+// - handlers: uploads, regions, routes and trips, drawing, Analyse,
+//   All traffic, Heat map
+// - the JSX: icon bar, side panels, popups, modals, tour
+//
+// Backend address: VITE_API_URL, empty in production (nginx sends /api to the
+// backend), set to the backend's address when running the Vite dev server.
 const API = import.meta.env.VITE_API_URL ?? "";
 
 
+// One row of /api/vessels: a ship (by MMSI) with pings in the chosen dates.
 export interface Vessel {
   mmsi: number;
   vessel_name: string | null;
@@ -127,6 +145,7 @@ interface RegionPosition {
   ship_type: number | null;
 }
 
+// The answer of /api/analysis/region (Analyse), shown in ResultsModal.
 export interface RegionStats {
   total_positions: number;
   unique_vessels: number;
@@ -139,6 +158,7 @@ export interface RegionStats {
   };
 }
 
+// "just now", "5 min ago", "3 h ago", "2 d ago"
 export function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
   const minutes = Math.round(diffMs / 60_000);
@@ -150,6 +170,7 @@ export function formatRelativeTime(iso: string): string {
   return `${days} d ago`;
 }
 
+// Ships with fewer pings than this in the chosen dates are left out of the list.
 const MIN_LIST_PINGS = 3;
 
 // Distance in pixels from point p to the segment a-b.

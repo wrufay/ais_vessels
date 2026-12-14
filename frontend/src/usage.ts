@@ -12,6 +12,7 @@ const NEW_VISIT_AFTER_MS = 30 * 60 * 1000;
 // online for 2 minutes after its last one)
 const HEARTBEAT_MS = 60 * 1000;
 
+// Every event the backend accepts (main.py's UsageRequest must list the same).
 export type UsageEvent =
   | "visit"
   | "vessel_track"
@@ -41,6 +42,7 @@ function visitorId(): string | null {
   }
 }
 
+// Counts one feature use, e.g. trackUsage("analyse"). Never throws.
 export function trackUsage(event: UsageEvent) {
   const visitor = visitorId();
   if (!visitor) return;

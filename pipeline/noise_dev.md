@@ -1,59 +1,56 @@
-# How to ingest data for wind noise and vessel noise (alone)
+# Noise model GeoTIFFs: how to make them and add a variable
 
-## 1. Run the pipeline
+The Layers panel shows monthly ocean noise maps for three variables:
+`combined_noise`, `vessel_noise` (19 depths x 5 frequencies each) and
+`wind_noise` (5 frequencies, no depth). All are done (October 2026). This
+file is for redoing them or adding another variable.
 
-`pipeline/run_combined_noise_all_combos.sh` is the exact playbook to copy
-— it already loops over all 19 depths x 5 freqs, is resumable (skips any
-combo whose output already exists), and stops on the first real failure
-instead of silently doing nothing for the rest. Copy it to something like
-`run_vessel_noise_all_combos.sh` and swap `--variable combined_noise` →
-`--variable vessel_noise`. Run it the same way `pipeline-noise-conversion-job`
-memory describes: in a `tmux` session (SSH connections drop, this takes
-hours), e.g.
+## 1. Make the GeoTIFFs
+
+Source: daily NetCDFs at `/mnt/shared_remote/<YYYYMM>/<YYYYMMDD>.nc`
+(sshfs mount, Feb 2020 - Apr 2021).
+
+`run_<variable>_all_combos.sh` runs `noise_to_geotiff.py --monthly` for
+every frequency/depth combo. It skips combos already done and stops on the
+first real error. For a new variable, copy one and change `--variable`.
+
+One combo takes about 2 hours, so a full set of 95 takes about 8 days.
+Run it in tmux so it survives a dropped connection:
 
 ```bash
-tmux new -s vessel-noise-convert
-cd /home/fwu/Desktop/projects/vessel-tracks   # or wherever this repo ends up living
+tmux new -s noise-convert
+cd /home/shared/vessel-tracks
 pipeline/run_vessel_noise_all_combos.sh
-# detach: Ctrl+b, then d
-# reattach later: tmux attach -t vessel-noise-convert
+# detach: Ctrl+b, then d.   Come back: tmux attach -t noise-convert
 ```
 
-**Time cost** One combo (~450 days of source data) takes roughly 2
-hours. 95 combos x ~2h ≈ 190 hours (~8 days) run serially. 
+Output goes to `pipeline/noise_data/<variable>_f<freq>_d<depth>/YYYY-MM.tif`
+in that folder, which is the folder the live backend reads.
 
-**`wind_noise` is structurally different** — its source NetCDF has no
-depth dimension at all (`wind_noise(x,y,f,t)`, see `noise_to_geotiff.py`'s
-docstring), so there's only 5 freq combos to convert, and
-`--depth` is ignored for it.
+`wind_noise` has no depth in its NetCDF, so it has only 5 combos and
+`--depth` is ignored (files go in `_d10` folders).
 
-## 2. Check whether ingestion is actually complete
-
-Confirm against what the app itself would see:
+## 2. Check it is complete
 
 ```bash
 curl http://localhost:8000/api/noise/available
 ```
 
-For `vessel_noise` to be considered "fully in," you want the same 19
-depths x 5 freqs `combined_noise` currently shows. For `wind_noise`,
-5 freq entries (depth doesn't apply).
+Expect 19 depths x 5 frequencies for a variable with depth, 5 entries for
+one without.
 
-## 3. Code changes to re-add a variable once its data is actually complete
+## 3. Code changes for a new variable
 
-**Done 2026-10-16 for both `vessel_noise` and `wind_noise`** (all 95 / 5
-combos converted). What that took, for reference if another variable is
-ever added:
+- `analysis/noise.py`: add it to `NOISE_VARIABLES`. If its values make
+  the auto colour scale useless, add an entry in `AUTO_SCALE_FLOOR_DB`
+  (vessel noise has one: some cells go down to about -118 dB).
+- `frontend/src/components/LayersPanel.tsx`: add the `<option>` to the
+  variable list.
+- `frontend/src/useNoiseLayer.ts`: a variable without depth goes in
+  `NO_DEPTH_VARIABLES` (the Depth row is hidden).
+- Usage counts: add a `noise_<name>` event (see DEVELOPMENT.md) and map
+  the variable to it in `useNoiseLayer.ts`.
 
-- **`analysis/noise.py`** — add the variable to `NOISE_VARIABLES`. If its
-  values make the auto colour scale useless, give it an entry in
-  `AUTO_SCALE_FLOOR_DB` (vessel has one: it has cells down to ~-118 dB
-  where a ship barely reached all month).
-
-- **`frontend/src/components/LayersPanel.tsx`** — add the `<option>` to the
-  variable `<select>`. Vessel also gets a note under the colour bar, since
-  months with no ship noise at a cell are stored as no-data (blank).
-
-- **`frontend/src/useNoiseLayer.ts`** — a variable without a depth
-  dimension goes in `NO_DEPTH_VARIABLES` (wind does): the Depth row is
-  hidden and requests always use its single `_d10` folder.
+Known issue in the source data: some timesteps (found in 2020-02-23) put
+a whole block at 154-178 dB; `MAX_PLAUSIBLE_DB` (145 dB) in
+`noise_to_geotiff.py` drops such values.

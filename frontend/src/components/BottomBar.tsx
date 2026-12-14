@@ -1,3 +1,5 @@
+// NOT USED anywhere right now (nothing imports it): an older bottom toolbar
+// whose buttons now live in IconBar and the side panels. Safe to delete.
 import type { ChangeEvent } from "react";
 
 const uploadIcon = (

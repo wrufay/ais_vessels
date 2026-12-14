@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type
 // pushing the new value into an OpenLayers layer's style variables). It's
 // not part of the ref-mirroring itself -- most callers don't need it.
 
+// Returns [value, setValue, ref], like useState plus a ref.
 export function useStateRef<T>(
   initial: T,
   onChange?: (value: T) => void
