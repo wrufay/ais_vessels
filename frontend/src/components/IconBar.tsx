@@ -102,9 +102,9 @@ const impactsIcon = (
 
 // The permanent bar down the left edge of the map: one button per panel
 // (Tracks, Moorings, Regions, Map, Impacts), the region buttons (Analyse,
-// All traffic, Heat map, Clear), Measure, the tour, the speed legend and the
-// light/dark switch. Feedback and Admin are separate buttons on the map
-// (Map.tsx). Open/closed state lives in Map.tsx.
+// All traffic, Heat map, Clear), the tour, About (opens /about), Measure, the
+// speed legend and the light/dark switch. Feedback and Admin are separate
+// buttons on the map (Map.tsx). Open/closed state lives in Map.tsx.
 function IconBar({
   showVesselPanel,
   showRegionPanel,
@@ -187,6 +187,15 @@ function IconBar({
         Tour
       </button>
 
+      {/* opens in a new tab, like Admin, so the map stays as it is */}
+      <button
+        onClick={() => window.open("/about", "_blank", "noopener")}
+        title="About this tool and its limits"
+        className="w-full font-inter text-slate-600 dark:text-slate-300 text-[9px] px-1 py-0.5 border border-slate-400 dark:border-slate-600 rounded-full bg-white/80 dark:bg-slate-900/80"
+      >
+        About
+      </button>
+
       <button
         onClick={() => setMeasuring((m) => !m)}
         className="w-full font-inter text-slate-600 dark:text-slate-300 text-[9px] px-1 py-0.5 border border-slate-400 dark:border-slate-600 rounded-full bg-white/80 dark:bg-slate-900/80"
@@ -195,7 +204,7 @@ function IconBar({
       </button>
 
       {/* Tracks..Clear as one block, centered in whatever space is left
-          between the top (Tour/Measure) and bottom (speed legend/theme)
+          between the top (Tour/About/Measure) and bottom (speed legend/theme)
           groups -- my-auto (not justify-center on the outer flex) so that
           if content ever overflows a short viewport, the auto margins
           collapse to 0 instead of clipping the top of the block out of

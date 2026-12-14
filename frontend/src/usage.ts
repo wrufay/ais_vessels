@@ -24,7 +24,8 @@ export type UsageEvent =
   | "noise_wind"
   | "noise_combined"
   | "impact_run"
-  | "feedback_sent";
+  | "feedback_sent"
+  | "disclaimer_accepted";
 
 function visitorId(): string | null {
   try {

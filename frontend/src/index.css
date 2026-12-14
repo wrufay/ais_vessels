@@ -97,3 +97,25 @@ afa98d - khaki beige
 0a8754 - sea green
 004f2d - dark spruce
 ffc857 - golden pollen */
+
+/* Text from the markdown files (content/markdown.ts): the disclaimer popup
+   (.md-popup) and the About page (.md-page). Tailwind's reset removes all
+   heading, paragraph and list styles, so they are set here. */
+.md-popup, .md-page { color: #475569; }
+.dark .md-popup, .dark .md-page { color: #cbd5e1; }
+.md-popup h1 { font-size: 18px; font-weight: 600; color: #1e293b; margin: 0 0 14px; }
+.md-popup p { font-size: 13.5px; line-height: 1.6; margin: 0 0 12px; }
+.md-page h1 { font-size: 26px; font-weight: 600; color: #1e293b; margin: 0 0 16px; }
+.md-page h2 { font-size: 19px; font-weight: 600; color: #1e293b; margin: 32px 0 10px; }
+.md-page h3 { font-family: "Inter", sans-serif; font-size: 15px; font-weight: 600; color: #334155; margin: 22px 0 6px; }
+.md-page p { font-size: 15px; line-height: 1.7; margin: 0 0 14px; }
+.md-page ol { list-style: decimal; font-size: 13px; line-height: 1.6; padding-left: 22px; margin: 0; }
+.md-page li { margin-bottom: 10px; }
+.md-page li p { font-size: inherit; line-height: inherit; margin: 0; }
+.md-page sup a { text-decoration: none; font-size: 11px; }
+.dark .md-popup h1, .dark .md-page h1, .dark .md-page h2 { color: #f1f5f9; }
+.dark .md-page h3 { color: #e2e8f0; }
+.md-popup strong, .md-page strong { font-weight: 600; color: #334155; }
+.dark .md-popup strong, .dark .md-page strong { color: #e2e8f0; }
+.md-popup a, .md-page a { color: #3d5a80; text-decoration: underline; text-underline-offset: 2px; }
+.dark .md-popup a, .dark .md-page a { color: #93b4dc; }

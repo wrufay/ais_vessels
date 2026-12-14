@@ -73,7 +73,13 @@ const FEATURE_GROUPS: { group: string; items: [string, string][] }[] = [
     ],
   },
   { group: "Impacts", items: [["impact_run", "Noise impact calculation"]] },
-  { group: "Other", items: [["feedback_sent", "Feedback sent"]] },
+  {
+    group: "Other",
+    items: [
+      ["feedback_sent", "Feedback sent"],
+      ["disclaimer_accepted", "Disclaimer accepted"],
+    ],
+  },
 ];
 
 // "2026-11-03" -> a local Date (not UTC, which would shift the day)

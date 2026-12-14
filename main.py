@@ -1075,6 +1075,7 @@ class UsageRequest(BaseModel):
     event: Literal[
         "visit", "vessel_track", "analyse", "all_traffic", "heat_map", "mooring_upload",
         "noise_vessel", "noise_wind", "noise_combined", "impact_run", "feedback_sent",
+        "disclaimer_accepted",
     ]
 
 
