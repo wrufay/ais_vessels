@@ -62,10 +62,6 @@ seconds near the coast, but nothing far offshore. That is why:
 
 ### Known data issues
 
-- Until 2026-12-10, `ingest_csv.py` tagged every file `CCG_terrestrial`
-  (bug). The Dec 2024 - Mar 2025 satellite rows were fixed in the database
-  that day (`UPDATE ... SET source = 'exactEarth' WHERE received_at <
-  '2025-06-01'`). Check the tag after any new CSV load.
 - Some ships have no name or ship type in `vessels` (shown as "unknown").
 - **There are no database backups.** See CONCERN.md.
 

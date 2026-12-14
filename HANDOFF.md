@@ -28,27 +28,6 @@ To deploy, see DEPLOYMENT.md → "Deploy a change".
 
 ## Open items
 
-- **CCG feed stopped around 2026-12-06.** The source file
-  `Dynamic_CCG_AIS_UTC_Log_2026-12-01.nc` is half-written and nothing newer
-  exists. Ask the sound model owner about the decoder. The cron job loads
-  the data on its own once files appear.
-- **No database backups.** Needs a plan (e.g. nightly `pg_dump` to another
-  drive). See CONCERN.md.
-- **Database to a spinning drive.** The supervisor and IT are to confirm
-  which drive (an old NAS disk may hold data). Same steps as the
-  2026-12-09 move (stop db, copy `pgdata`, set a new `PGDATA_PATH` in the
-  live `.env`, `docker compose up -d --no-deps db`). Expect slower first
-  queries (estimate: ~10 s instead of ~1 s for a one-week region query
-  when not cached); use ZFS with lz4 compression.
-- **Old copies to delete** after a few weeks of the new db setup working
-  (about 20 GB): the old `pgdata` in the original developer's home folder
-  and `/home/shared/pgdata-stale-2026-08-21`. Tell the original developer
-  the db has moved and not to run `docker compose` in that old folder.
-- **Leftovers that can be deleted:** old test runs in
-  `/tank/projects/csrf/soundpropagation_app/runs` (2.1 GB), 10 unused
-  docker volumes (`docker volume ls -f dangling=true`), unused frontend
-  files `components/BottomBar.tsx` and `components/RightPanel.tsx`, and
-  the unused helpers marked "Not used" in `utils/mapStyles.ts`.
 - **Sound model limits** (see CONCERN.md): 2 runs at once; ocean data
   only for January 2022. More dates need more ocean data from the sound
   model owner.
