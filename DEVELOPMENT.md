@@ -52,7 +52,7 @@ run it. Every frontend file starts with a comment saying what it is.
   (the route turns it into HTTP 400) and `RuntimeError` for server-side
   problems (500 or 503).
 - **Tests**: there is no automated test suite. Check each change by
-  using the feature on the local test server (see DEPLOYMENT.md), and run
+  using the feature (on the preview site before it goes live), and run
   `npx tsc --noEmit` in `frontend/`.
 
 ## How to add common things
@@ -80,8 +80,8 @@ run it. Every frontend file starts with a comment saying what it is.
   `frontend/src/data/cha_regions.json` or `wea_regions.json` (GeoJSON,
   editable in QGIS).
 - **A new mooring**: add a line to `frontend/src/data/moorings.ts`.
-- **A new version of the noise impact package**: fetch it in your clone, test on
-  the local test server (the module docstring of
+- **A new version of the noise impact package**: fetch it in your clone, test it
+  (the module docstring of
   `analysis/noise_impact.py` lists what the site relies on), then move the
   site folders' clones to that commit when deploying.
 

@@ -26,37 +26,6 @@ Preset sites section on the Admin page, 12 GB per model run with a retry
 on fewer workers, and preset sites' runs kept until the site is deleted.
 To deploy, see DEPLOYMENT.md → "Deploy a change".
 
-## Must do before the current developer's account is removed
-
-Some things run under that personal account and stop when it goes.
-
-1. **CCG data load.** It runs as a cron job under that account. Set up
-   the same job under the new owner's account, then remove the old one.
-2. **Sound model runner.** It runs in that account's tmux session
-   `soundmodel`, from that account's own clone. First deploy `main` to
-   live (so the live folder has the newest runner code), then stop the old
-   runner and start it as the new owner from the live folder (command in
-   DEPLOYMENT.md → "Start the sound model runner").
-3. **Folder owner.** `/home/shared/soundModelRuns` belongs to that account
-   and its personal group, so nobody else can write there. Before step 2,
-   run (as that account, or with sudo):
-   ```bash
-   chgrp -R vessel-dev /home/shared/soundModelRuns
-   chmod -R g+rwX /home/shared/soundModelRuns
-   find /home/shared/soundModelRuns -type d -exec chmod g+s {} +
-   ```
-   `/tank/projects/csrf/soundpropagation_app/app_runs` is group-writable
-   for group `sharedgroup`: the new owner must be in that group.
-4. **Test backend container.** `vessel-tracks-test-backend` (:8005) runs
-   that account's clone. Remove it:
-   `sg docker -c "docker rm -f vessel-tracks-test-backend"`.
-5. **GitHub.** The repo is on the original developer's personal account
-   (see `git remote -v`) and is **public**. Decide who can push to it, or
-   move it to a team account (private, if possible).
-6. **Admin password.** In `/home/shared/vessel-tracks/.env`
-   (`FEEDBACK_INBOX_PASSWORD`); readable by group `vessel-dev`. Change it
-   if needed (then rebuild the backend).
-
 ## Open items
 
 - **CCG feed stopped around 2026-12-06.** The source file
@@ -83,15 +52,6 @@ Some things run under that personal account and stop when it goes.
 - **Sound model limits** (see CONCERN.md): 2 runs at once; ocean data
   only for January 2022. More dates need more ocean data from the sound
   model owner.
-
-## Ideas not started
-
-- Noise impact: offer a finished run that is close enough (needs limits
-  agreed with the scientists), a note on the intended use and limits of
-  the results, noise level at a clicked point.
-- Depth: depth profile along the measure line, mooring depth check.
-- Run the sound model runner as a system service, so it starts after a
-  reboot on its own.
 
 ## History
 
