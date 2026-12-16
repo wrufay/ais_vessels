@@ -37,7 +37,7 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 
 from scipy.io import netcdf_file  # type: ignore
 
@@ -310,12 +310,16 @@ def run_status(scenario: dict) -> dict:
          "ahead": runs that must end before this one starts (queued
                   only; 0 = it starts within a few seconds),
          "error": message (failed only),
-         "runner_ok": whether the runner is taking jobs}
+         "runner_ok": whether the runner is taking jobs,
+         "elapsed_s": seconds it has been running (from the model's start
+                      time) or waiting (since it was queued); None
+                      otherwise or when unknown}
     """
     s = normalize(scenario)
     rid = run_id(s)
     runner = _runner()
-    out = {"state": "none", "step": None, "ahead": None, "error": None, "runner_ok": runner is not None}
+    out = {"state": "none", "step": None, "ahead": None, "error": None, "runner_ok": runner is not None,
+           "elapsed_s": None}
     status = _read_json(os.path.join(RUNS_DIR, rid, "status.json"))
     if status:
         state = status.get("state")
@@ -329,7 +333,8 @@ def run_status(scenario: dict) -> dict:
             if runner is None:
                 out.update(state="failed", error="The run was cut off (the model runner stopped).")
             else:
-                out.update(state="running", step=status.get("step"))
+                out.update(state="running", step=status.get("step"),
+                           elapsed_s=_running_seconds(status, runner))
     running, slots = _running(runner)
     if rid in running and out["state"] == "none":
         # Taken by the runner, before the model has written its first status.
@@ -339,8 +344,31 @@ def run_status(scenario: dict) -> dict:
     waiting = [q for q in _queued() if q not in running]
     if rid in waiting and out["state"] in ("none", "failed"):
         free = max(0, slots - len(running))
-        out.update(state="queued", error=None, ahead=max(0, waiting.index(rid) + 1 - free))
+        out.update(state="queued", error=None, ahead=max(0, waiting.index(rid) + 1 - free),
+                   elapsed_s=_waiting_seconds(rid))
     return out
+
+
+def _running_seconds(status: dict, runner: dict) -> int | None:
+    """How long a run has been going. The model writes "started" and the
+    runner "updated" in the host's local time, without a time zone (this
+    backend's clock may be in another), so the two are compared with each
+    other, plus the time since the runner last wrote its heartbeat."""
+    try:
+        started = datetime.fromisoformat(status["started"])
+        updated = datetime.fromisoformat(runner["updated"])
+        since_beat = time.time() - os.path.getmtime(os.path.join(RUNS_DIR, "runner_alive"))
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    return max(0, round((updated - started).total_seconds() + since_beat))
+
+
+def _waiting_seconds(rid: str) -> int | None:
+    """How long a job has been in the queue (its job file's time)."""
+    try:
+        return max(0, round(time.time() - os.path.getmtime(os.path.join(QUEUE_DIR, f"{rid}.json"))))
+    except OSError:
+        return None
 
 
 def request_run(scenario: dict) -> dict:
@@ -567,11 +595,13 @@ def _preset_scenario(p: dict) -> dict:
 
 def list_presets() -> list[dict]:
     """The preset sites in order, each with its own run's state
-    (run_status: ready, running, queued, failed or none) and error."""
+    (run_status: ready, running, queued, failed or none), error, step and
+    how long it has been running or waiting."""
     out = []
     for p in preset_sites():
         status = run_status(_preset_scenario(p))
-        out.append(dict(p, run=status["state"], run_error=status["error"]))
+        out.append(dict(p, run=status["state"], run_error=status["error"],
+                        run_step=status["step"], run_seconds=status["elapsed_s"]))
     return out
 
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, trashIcon } from "./FeedbackInbox";
-import { formatLatLon } from "./useNoiseImpact";
+import { STEP_LABELS, formatElapsed, formatLatLon } from "./useNoiseImpact";
 
 // The Preset sites section of the Admin page's Model runs tab: the Scenario
 // tab's Site list. A site's point, depth, frequency and date never change
@@ -20,6 +20,9 @@ interface PresetSite {
   // its model run's state: sound_model.py's run_status
   run: "ready" | "running" | "queued" | "failed" | "none";
   run_error: string | null;
+  run_step: string | null; // while running: checks, seafloor, ocean or csnap
+  // seconds it has been running or waiting, as the server saw it; null = unknown
+  run_seconds: number | null;
 }
 
 interface NewSite {
@@ -98,6 +101,10 @@ function AdminPresetSites({
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [limits, setLimits] = useState<DateLimits | null>(null);
+  // when the list arrived, and a clock that ticks each second while a run
+  // waits or runs, so their times count up between the 3 s reloads
+  const [loadedAt, setLoadedAt] = useState(0);
+  const [clock, setClock] = useState(0);
   // runs that were waiting or running at the last look, to see them finish
   const pending = useRef<Set<string>>(new Set());
 
@@ -107,6 +114,8 @@ function AdminPresetSites({
       const finished = [...pending.current].some((name) => !now.has(name));
       pending.current = now;
       setSites(list);
+      setLoadedAt(Date.now());
+      setClock(Date.now());
       if (finished) onChanged();
     },
     [onChanged],
@@ -141,7 +150,11 @@ function AdminPresetSites({
   useEffect(() => {
     if (!anyPending) return;
     const id = window.setInterval(load, POLL_MS);
-    return () => window.clearInterval(id);
+    const tick = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(tick);
+    };
   }, [anyPending, load]);
 
   useEffect(() => {
@@ -218,10 +231,23 @@ function AdminPresetSites({
     if (problem) setError(problem);
   }
 
+  // " · m:ss" counting up from the server's time; "" when it isn't known
+  function runTime(s: PresetSite): string {
+    if (s.run_seconds === null) return "";
+    return ` · ${formatElapsed(s.run_seconds * 1000 + Math.max(0, clock - loadedAt))}`;
+  }
+
   function runCell(s: PresetSite) {
     if (s.run === "ready") return <span className="text-xs text-slate-500">Ready</span>;
-    if (s.run === "running") return <span className="text-xs text-[#3d5a80]">Running</span>;
-    if (s.run === "queued") return <span className="text-xs text-[#3d5a80]">Waiting</span>;
+    if (s.run === "running") {
+      const step = STEP_LABELS[s.run_step ?? ""] ?? "starting";
+      return (
+        <span title={step[0].toUpperCase() + step.slice(1)} className="text-xs text-[#3d5a80] whitespace-nowrap cursor-help">
+          Running{runTime(s)}
+        </span>
+      );
+    }
+    if (s.run === "queued") return <span className="text-xs text-[#3d5a80] whitespace-nowrap">Waiting{runTime(s)}</span>;
     return (
       <span className="flex items-center gap-2">
         {s.run === "failed" ? (

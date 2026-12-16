@@ -291,8 +291,8 @@ const MODEL_RUN_CLOCK_MS = 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// "m:ss" for a run's elapsed time.
-function formatElapsed(ms: number): string {
+// "m:ss" for a run's elapsed time (also the Admin page's Preset sites).
+export function formatElapsed(ms: number): string {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
@@ -329,7 +329,7 @@ function scenarioQuery(s: NoiseImpactScenario): string {
 }
 
 // What the Run area says while a model run goes on.
-const STEP_LABELS: Record<string, string> = {
+export const STEP_LABELS: Record<string, string> = {
   checks: "checking the point",
   seafloor: "seafloor step",
   ocean: "ocean step",
