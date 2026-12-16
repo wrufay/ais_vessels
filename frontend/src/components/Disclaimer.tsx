@@ -8,11 +8,24 @@ import { trackUsage } from "../usage";
 // again. The saved answer is the texts' version (textsVersion in
 // content/markdown.ts), so a change to either text, saved on the Admin page,
 // or the Admin page's reset button shows the popup once more to everyone.
+// The time of agreeing is kept too, and the popup comes back as a reminder
+// REMIND_DAYS after it.
 const DISCLAIMER_KEY = "disclaimerAccepted";
+const DISCLAIMER_AT_KEY = "disclaimerAcceptedAt"; // ms since 1970
+const REMIND_DAYS = 30;
+const REMIND_MS = REMIND_DAYS * 24 * 60 * 60 * 1000;
 
 export function disclaimerAccepted(version: string): boolean {
   try {
-    return localStorage.getItem(DISCLAIMER_KEY) === version;
+    if (localStorage.getItem(DISCLAIMER_KEY) !== version) return false;
+    const at = Number(localStorage.getItem(DISCLAIMER_AT_KEY));
+    if (!at) {
+      // agreed before the time was kept: the 30 days start now, so nobody
+      // is asked again just because this came in
+      localStorage.setItem(DISCLAIMER_AT_KEY, String(Date.now()));
+      return true;
+    }
+    return Date.now() - at < REMIND_MS;
   } catch {
     return false; // storage blocked: ask every time
   }
@@ -74,6 +87,7 @@ function Disclaimer({ html, version, onAccept }: { html: string; version: string
   function accept() {
     try {
       localStorage.setItem(DISCLAIMER_KEY, version);
+      localStorage.setItem(DISCLAIMER_AT_KEY, String(Date.now()));
     } catch {
       // can't remember it; the popup just comes back next time
     }

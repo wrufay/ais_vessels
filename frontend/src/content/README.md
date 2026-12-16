@@ -14,6 +14,8 @@ feedback inbox), **Disclaimer** tab:
 - After a save, **everyone sees the popup once more**, including people who
   already agreed. This happens for any change to either text, even a typo
   fix.
+- Each browser also sees the popup again **30 days** after it last agreed,
+  as a reminder.
 - Live and preview share the database, so they always show the same text.
   Saving on either Admin page changes both.
 - To ask everyone to agree again without changing the text, click the
