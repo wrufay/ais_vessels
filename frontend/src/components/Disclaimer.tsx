@@ -7,7 +7,7 @@ import { trackUsage } from "../usage";
 // or IP addresses. A new browser, private window or cleared site data sees it
 // again. The saved answer is the texts' version (textsVersion in
 // content/markdown.ts), so a change to either text, saved on the Admin page,
-// shows the popup once more to everyone.
+// or the Admin page's reset button shows the popup once more to everyone.
 const DISCLAIMER_KEY = "disclaimerAccepted";
 
 export function disclaimerAccepted(version: string): boolean {

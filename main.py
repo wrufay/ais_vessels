@@ -8,7 +8,8 @@ sites, usage counts), disclaimer and About texts. Heavy logic lives in analysis/
 checks the request, queries the database and passes data on.
 
 Database: PostgreSQL + TimescaleDB, tables in docker/init.sql (ais_positions,
-vessels, ingestion_log, feedback, usage_events, site_texts). The data is loaded by the
+vessels, ingestion_log, feedback, usage_events, site_texts,
+disclaimer_resets). The data is loaded by the
 scripts in pipeline/, never by this file.
 
 Environment variables:
@@ -146,6 +147,16 @@ CREATE TABLE IF NOT EXISTS site_texts (
 CREATE INDEX IF NOT EXISTS site_texts_name_time ON site_texts (name, saved_at DESC);
 """
 
+# Each click on the Disclaimer tab's reset button adds a row. The newest row's
+# id is mixed into the popup's version (frontend content/markdown.ts), so
+# everyone agreed to an older one is asked again, with the text unchanged.
+DISCLAIMER_RESETS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS disclaimer_resets (
+    id          BIGSERIAL PRIMARY KEY,
+    reset_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
 # Lets older feedback tables hold the "new" status (rebuilds the allowed-status
 # rule; existing rows keep theirs). The default stays 'pending' so a backend
 # still on older code never saves a status its inbox doesn't know; this code
@@ -169,6 +180,7 @@ async def lifespan(app: FastAPI):
             cur.execute(FEEDBACK_NEW_STATUS_SQL)
             cur.execute(USAGE_TABLE_SQL)
             cur.execute(SITE_TEXTS_TABLE_SQL)
+            cur.execute(DISCLAIMER_RESETS_TABLE_SQL)
     finally:
         conn.close()
     yield
@@ -981,10 +993,20 @@ def get_site_texts(response: Response):
         )
     except psycopg2.errors.UndefinedTable:
         rows = []
-    texts = {"disclaimer": None, "about": None}
+    texts = {"disclaimer": None, "about": None, "reset": last_disclaimer_reset()}
     for r in rows:
         texts[r["name"]] = {"text": r["body"], "saved_at": r["saved_at"]}
     return texts
+
+
+# The newest "ask everyone again" click, {id, reset_at}, or None if never
+# clicked (or no table yet, as above).
+def last_disclaimer_reset():
+    try:
+        rows = query("SELECT id, reset_at FROM disclaimer_resets ORDER BY id DESC LIMIT 1")
+    except psycopg2.errors.UndefinedTable:
+        return None
+    return rows[0] if rows else None
 
 
 # The last SITE_TEXT_HISTORY saves of each text, newest first (the first is
@@ -1003,7 +1025,7 @@ def get_site_text_history(x_inbox_password: str | None = Header(None)):
     history: dict[str, list] = {"disclaimer": [], "about": []}
     for r in rows:
         history[r["name"]].append({"id": r["id"], "text": r["body"], "saved_at": r["saved_at"]})
-    return history
+    return {**history, "reset": last_disclaimer_reset()}
 
 
 # Saves a new version of one text; it shows on the map and About page at once
@@ -1018,6 +1040,36 @@ def post_site_text(req: SiteTextRequest, x_inbox_password: str | None = Header(N
         [req.name, req.text],
     )
     return rows[0]
+
+
+class SiteTextDeleteRequest(BaseModel):
+    ids: Annotated[list[int], Field(min_length=1, max_length=1000)]
+
+
+# Permanently deletes the ticked old versions from the Disclaimer tab. The
+# newest version of each text is never deleted (it's the one shown; to change
+# it, save a new one), so "deleted" may be shorter than "ids".
+@app.post("/api/admin/site-texts/delete")
+def delete_site_texts(req: SiteTextDeleteRequest, x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    rows = query(
+        """DELETE FROM site_texts s
+           WHERE s.id = ANY(%s)
+             AND s.id <> (SELECT t.id FROM site_texts t WHERE t.name = s.name
+                          ORDER BY t.saved_at DESC, t.id DESC LIMIT 1)
+           RETURNING s.id""",
+        [req.ids],
+    )
+    return {"deleted": [r["id"] for r in rows]}
+
+
+# The Disclaimer tab's reset button: everyone, including people who already
+# agreed, sees the popup again the next time they open the map. The texts
+# don't change.
+@app.post("/api/admin/disclaimer-reset")
+def post_disclaimer_reset(x_inbox_password: str | None = Header(None)):
+    check_inbox_password(x_inbox_password)
+    return query("INSERT INTO disclaimer_resets DEFAULT VALUES RETURNING id, reset_at")[0]
 
 
 # --- SAVED SOUND MODEL RUNS (Admin page, Model runs tab) ---

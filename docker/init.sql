@@ -62,5 +62,11 @@ CREATE TABLE IF NOT EXISTS site_texts (
 );
 CREATE INDEX IF NOT EXISTS site_texts_name_time ON site_texts (name, saved_at DESC);
 
+-- one row per "ask everyone again" click on the Admin page (see main.py)
+CREATE TABLE IF NOT EXISTS disclaimer_resets (
+    id          BIGSERIAL PRIMARY KEY,
+    reset_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Add this index AFTER bulk load, not before:
 -- CREATE INDEX ON ais_positions (mmsi, received_at DESC);

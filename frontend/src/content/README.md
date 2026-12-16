@@ -16,10 +16,13 @@ feedback inbox), **Disclaimer** tab:
   fix.
 - Live and preview share the database, so they always show the same text.
   Saving on either Admin page changes both.
+- To ask everyone to agree again without changing the text, click the
+  round-arrow button at the top right of the tab.
 - Keep the link in the last line of the popup text written as
   `[here](/about)`. The tab warns if it is missing.
 - Every save is kept. **Saved versions** lists them, and **Restore** puts an
-  old one back in the editor (then Save it).
+  old one back in the editor (then Save it). The trash button above the list
+  deletes old versions you pick; the current one can't be deleted.
 - Plain markdown works: `#` headings, `**bold**`, `*italic*`,
   `[text](link)`, numbered lists. HTML works too. The About page uses it for
   `<sub>` and the `[1]` reference links (`<a href="#ref1">` pointing to

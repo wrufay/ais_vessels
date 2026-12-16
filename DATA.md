@@ -22,6 +22,7 @@ month while the CCG feed runs). Tables (see `docker/init.sql`):
 | `feedback` | one message from the Feedback panel | backend |
 | `usage_events` | one visit or feature use (anonymous) | backend, live site only |
 | `site_texts` | one saved version of the disclaimer or About text | Admin page, Disclaimer tab |
+| `disclaimer_resets` | one "ask everyone again" click (time only) | Admin page, Disclaimer tab |
 
 `ais_positions` is a TimescaleDB "hypertable": stored in one chunk per
 month, so a query for a few days only reads those months. It has an index
