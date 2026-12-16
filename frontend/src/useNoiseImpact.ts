@@ -12,13 +12,15 @@ import { useEffect, useState } from "react";
 import { trackUsage } from "./usage";
 import { useStateRef } from "./useStateRef";
 
-// A ready-made site: fills in the Scenario tab's location, source depth
-// and frequency (analysis/sound_model.py's PRESET_SITES).
+// A ready-made site: fills in the Scenario tab's location, date, source
+// depth and frequency (analysis/sound_model.py's preset sites, edited on the
+// Admin page).
 export interface NoiseImpactSite {
   lat: number;
   lon: number;
   src_depth: number;
   src_freq: number;
+  date: string; // YYYY-MM-DD, the day of the site's own model run
 }
 
 // The Scenario tab's sites and limits (analysis/sound_model.py's
@@ -499,9 +501,10 @@ export function useNoiseImpact(apiBase: string) {
       .then((data: NoiseImpactScenarioOptions | null) => {
         if (!data) return;
         setScenarioOptions(data);
+        // the default date first: the first site then sets its own
+        setNoiseDate(data.default_date);
         const first = Object.keys(data.sites)[0];
         if (first) applySite(first, data.sites);
-        setNoiseDate(data.default_date);
       })
       .catch(() => {});
     fetch(`${apiBase}/api/noise-impact/options`)
@@ -551,6 +554,7 @@ export function useNoiseImpact(apiBase: string) {
     setSrcLonValue(s.lon);
     setSrcDepth(s.src_depth);
     setSrcFreq(s.src_freq);
+    if (s.date) setNoiseDate(s.date);
   }
   function setSrcLat(v: number) {
     setSrcLatValue(v);
@@ -779,8 +783,8 @@ export function useNoiseImpact(apiBase: string) {
     setError(null);
     setLastRunRequest(null);
     setExportError(null);
-    applySite(Object.keys(sites)[0] ?? "");
     setNoiseDate(scenarioOptions?.default_date ?? "");
+    applySite(Object.keys(sites)[0] ?? "");
     setPickingPoint(false);
     setPairs([]);
     setMetrics(options.metrics);

@@ -55,7 +55,7 @@ How it works:
   <runs>/<job id>/last_used. A run without that file gets one with
   today's time, so its 90 days start then. Each preset site's own run
   (<runs>/presets.json, kept by the backend and edited on the Admin page;
-  the site's point, depth and frequency on PRESET_DATE) is kept until the
+  the site's point, depth and frequency on its date) is kept until the
   site is deleted, and nothing is deleted for age without that file. A failed run is deleted
   --keep-failed-days (default 7) after it failed. 0 turns either off.
 
@@ -95,9 +95,9 @@ DELETE_SUFFIX = ".delete"
 # Same as analysis/sound_model.py's LAST_USED_FILE and _RUN_ID.
 LAST_USED_FILE = "last_used"
 RUN_ID = re.compile(r"(-?\d+\.\d+)_(-?\d+\.\d+)_(\d{8})_(\d+)m_(\d+)Hz")
-# Same as analysis/sound_model.py's DEFAULT_DATE: the day of each preset
-# site's own run.
-PRESET_DATE = "20220115"
+# Same as analysis/sound_model.py's DEFAULT_DATE: the day of a preset site
+# saved without a date (before sites had their own).
+PRESET_DATE = "2022-01-15"
 CLEAN_UP_EVERY_S = 3600
 
 
@@ -406,15 +406,16 @@ def touch(path: str) -> None:
 def preset_runs(runs: str) -> set[str] | None:
     """The run id of each preset site's own run (as analysis/sound_model.py's
     preset_run_ids), from the backend's list of {name, lat, lon, src_depth,
-    src_freq}; None if there is no valid list (then nothing is deleted by
+    src_freq, date}; None if there is no valid list (then nothing is deleted by
     age). Other runs at a preset site's point are cleaned up as usual."""
     try:
         with open(f"{runs}/presets.json") as f:
             sites = json.load(f)
         return {f"{round(float(p['lat']), 5):.5f}_{round(float(p['lon']), 5):.5f}_"
-                f"{PRESET_DATE}_{int(p['src_depth'])}m_{int(p['src_freq'])}Hz"
+                f"{str(p.get('date') or PRESET_DATE).replace('-', '')}_"
+                f"{int(p['src_depth'])}m_{int(p['src_freq'])}Hz"
                 for p in sites}
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 

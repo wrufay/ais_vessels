@@ -157,7 +157,7 @@ function AdminModelRuns({ password, onAuthFailed }: { password: string; onAuthFa
 
   return (
     <div className="w-full h-full overflow-y-auto bg-slate-50">
-      <div className="max-w-5xl mx-auto px-4 py-8">
+      <div className="max-w-6xl mx-auto px-4 py-8">
         <AdminPresetSites password={password} onAuthFailed={onAuthFailed} onChanged={reload} />
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4 min-h-[30px]">
           <h1 className="text-lg font-semibold text-slate-700">Model runs</h1>

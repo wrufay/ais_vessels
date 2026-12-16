@@ -3,9 +3,10 @@ import { errorText, trashIcon } from "./FeedbackInbox";
 import { formatLatLon } from "./useNoiseImpact";
 
 // The Preset sites section of the Admin page's Model runs tab: the Scenario
-// tab's Site list. A site's point, depth and frequency never change once it
-// is added (so a name always means the same runs); only its name can. For a
-// new point, add a new site. See analysis/sound_model.py's preset functions.
+// tab's Site list. A site's point, depth, frequency and date never change
+// once it is added (so a name always means the same run); only its name can.
+// For a new point or date, add a new site. See analysis/sound_model.py's
+// preset functions.
 
 const API = import.meta.env.VITE_API_URL ?? "";
 
@@ -15,7 +16,8 @@ interface PresetSite {
   lon: number;
   src_depth: number;
   src_freq: number;
-  // its model run on the default day (Jan 15): sound_model.py's run_status
+  date: string; // YYYY-MM-DD, the day of its model run
+  // its model run's state: sound_model.py's run_status
   run: "ready" | "running" | "queued" | "failed" | "none";
   run_error: string | null;
 }
@@ -26,15 +28,30 @@ interface NewSite {
   lon: string;
   src_depth: string;
   src_freq: string;
+  date: string;
   run: boolean;
 }
 
-const EMPTY_SITE: NewSite = { name: "", lat: "", lon: "", src_depth: "", src_freq: "", run: true };
+// The days the model has ocean data for, and the Scenario tab's starting
+// day (the date box starts there): /api/noise-impact/sites.
+interface DateLimits {
+  date_range: [string, string];
+  default_date: string;
+}
+
+// "Jan 15, 2022" (dates are days, so read and shown in UTC)
+const formatDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 // While a site's run is waiting or running, the list is asked again this often.
 const POLL_MS = 3000;
 
-const cols = "minmax(0,1fr) 5.5rem 5.5rem 4.5rem 5rem 7.5rem 9.5rem";
+const cols = "minmax(0,1fr) 5.5rem 5.5rem 4.5rem 5rem 7.5rem 7.5rem 9.5rem";
 
 const pencilIcon = (
   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -80,6 +97,7 @@ function AdminPresetSites({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [limits, setLimits] = useState<DateLimits | null>(null);
   // runs that were waiting or running at the last look, to see them finish
   const pending = useRef<Set<string>>(new Set());
 
@@ -111,6 +129,13 @@ function AdminPresetSites({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    fetch(`${API}/api/noise-impact/sites`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: DateLimits | null) => data && setLimits(data))
+      .catch(() => {});
+  }, []);
 
   const anyPending = sites?.some((s) => s.run === "running" || s.run === "queued") ?? false;
   useEffect(() => {
@@ -163,8 +188,16 @@ function AdminPresetSites({
       setAddError("Fill in every box with a number.");
       return;
     }
+    if (!adding.date) {
+      setAddError("Pick a date.");
+      return;
+    }
     const [lat, lon, src_depth, src_freq] = raw.map(Number);
-    const problem = await change("", { name: adding.name, lat, lon, src_depth, src_freq, run: adding.run }, "add the site");
+    const problem = await change(
+      "",
+      { name: adding.name, lat, lon, src_depth, src_freq, date: adding.date, run: adding.run },
+      "add the site"
+    );
     setAddError(problem);
     if (!problem) setAdding(null);
   }
@@ -211,9 +244,9 @@ function AdminPresetSites({
         <h1 className="text-lg font-semibold text-slate-700">Preset sites</h1>
         <button
           type="button"
-          disabled={adding !== null || sites === null}
+          disabled={adding !== null || sites === null || limits === null}
           onClick={() => {
-            setAdding(EMPTY_SITE);
+            setAdding({ name: "", lat: "", lon: "", src_depth: "", src_freq: "", date: limits?.default_date ?? "", run: true });
             setAddError(null);
           }}
           className="px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-600 text-xs font-medium hover:bg-slate-100 transition disabled:opacity-40"
@@ -223,8 +256,8 @@ function AdminPresetSites({
       </div>
 
       <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 mb-4 text-xs text-slate-500">
-        The Scenario tab's Site list. Only the name can be changed; for a new point, add a new site. Their runs
-        are kept until the site is deleted.
+        The Scenario tab's Site list. Only the name can be changed; for a new point or date, add a new site. Their
+        runs are kept until the site is deleted.
       </div>
 
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
@@ -242,7 +275,8 @@ function AdminPresetSites({
             <span>Longitude</span>
             <span>Depth</span>
             <span>Frequency</span>
-            <span>Model run, Jan 15</span>
+            <span>Date</span>
+            <span>Model run</span>
             <span />
           </div>
 
@@ -285,6 +319,7 @@ function AdminPresetSites({
                   <span>{formatLatLon(s.lon)}</span>
                   <span>{s.src_depth} m</span>
                   <span>{s.src_freq} Hz</span>
+                  <span className="whitespace-nowrap">{formatDay(s.date)}</span>
                   {runCell(s)}
                   {isRenaming ? (
                     <span className="flex gap-2 justify-end items-center">
@@ -367,6 +402,17 @@ function AdminPresetSites({
                     className={inputClass}
                   />
                 ))}
+                <input
+                  type="date"
+                  aria-label="Date"
+                  required
+                  min={limits?.date_range[0]}
+                  max={limits?.date_range[1]}
+                  value={adding.date}
+                  onChange={(e) => setAdding({ ...adding, date: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && addSite()}
+                  className={inputClass}
+                />
                 <label className="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap cursor-pointer">
                   <input
                     type="checkbox"

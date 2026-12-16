@@ -24,8 +24,8 @@ DATE_RANGE.
 
 Preset sites (the Scenario tab's Site list) live in <RUNS_DIR>/presets.json,
 edited on the Admin page (Model runs tab). Live and preview share that file
-and the runs folder. A site's own run on DEFAULT_DATE is never deleted for
-age while the site exists (see pipeline/sound_model_runner.py).
+and the runs folder. A site's own run (on the site's date) is never deleted
+for age while the site exists (see pipeline/sound_model_runner.py).
 """
 
 import fcntl
@@ -61,7 +61,7 @@ LAST_USED_FILE = "last_used"
 KEEP_DAYS, KEEP_FAILED_DAYS = 90, 7
 # The preset sites (the Scenario tab's Site list, first = the one it opens
 # with), edited on the Admin page's Model runs tab: a list of {name, lat,
-# lon, src_depth, src_freq}. In the runs folder so preview and live share
+# lon, src_depth, src_freq, date}. In the runs folder so preview and live share
 # it, and so the runner can read it: runs at these points are never
 # deleted by age.
 PRESETS_FILE = os.path.join(RUNS_DIR, "presets.json")
@@ -82,7 +82,9 @@ SEAFLOOR_MARGIN_LAT, SEAFLOOR_MARGIN_LON = 1.5, 2.5
 
 # The days with ocean data (see module docstring).
 DATE_RANGE = (date(2022, 1, 1), date(2022, 1, 31))
-DEFAULT_DATE = date(2022, 1, 15)  # also each preset site's run; the runner's PRESET_DATE must match
+# The Scenario tab's starting date, and the date of preset sites saved
+# before sites had their own (the runner's PRESET_DATE must match).
+DEFAULT_DATE = date(2022, 1, 15)
 # Whole numbers only: run_model.py takes whole metres and Hz. CSnap gets
 # slower as frequency and water depth go up (1000 Hz at French Bank: 46 s;
 # 100 Hz in 2,756 m of water: 3.8 min), so higher ones are left out until
@@ -100,20 +102,25 @@ MAX_QUEUE = 10
 # The preset sites before any were edited: written to PRESETS_FILE when it
 # doesn't exist yet. Their settings are the ones the model's first test runs used.
 DEFAULT_PRESET_SITES = [
-    dict(name="French Bank", lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100),
-    dict(name="Sydney Bight", lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100),
+    dict(name="French Bank", lat=44.6143972, lon=-61.477536, src_depth=135, src_freq=100,
+         date=DEFAULT_DATE.isoformat()),
+    dict(name="Sydney Bight", lat=46.522622222222225, lon=-59.82201388888889, src_depth=45, src_freq=100,
+         date=DEFAULT_DATE.isoformat()),
 ]
 _presets_lock = threading.Lock()
 
 
 def _valid_presets(data) -> list[dict] | None:
     """PRESETS_FILE's list, or None if it isn't one (missing, or the
-    older {name: [lat, lon]} file)."""
+    older {name: [lat, lon]} file). A site saved without a date (before
+    sites had one) is on DEFAULT_DATE."""
     if not isinstance(data, list):
         return None
     try:
         return [dict(name=str(p["name"]), lat=float(p["lat"]), lon=float(p["lon"]),
-                     src_depth=int(p["src_depth"]), src_freq=int(p["src_freq"])) for p in data]
+                     src_depth=int(p["src_depth"]), src_freq=int(p["src_freq"]),
+                     date=date.fromisoformat(str(p.get("date") or DEFAULT_DATE.isoformat())).isoformat())
+                for p in data]
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -172,7 +179,7 @@ _start_presets_file()
 def list_scenario_options() -> dict:
     """The Scenario tab's sites, limits and starting date."""
     return {
-        "sites": {p["name"]: {k: p[k] for k in ("lat", "lon", "src_depth", "src_freq")}
+        "sites": {p["name"]: {k: p[k] for k in ("lat", "lon", "src_depth", "src_freq", "date")}
                   for p in preset_sites()},
         "date_range": [d.isoformat() for d in DATE_RANGE],
         "default_date": DEFAULT_DATE.isoformat(),
@@ -532,9 +539,10 @@ def tl_model_values(scenario: dict) -> dict:
 
 
 # --- Preset sites (Admin page, Model runs tab) ---
-# A site's point, depth and frequency never change once it is added, so a
-# name always means the same runs; only the name can be changed. For a new
-# point, add a new site (rename the old one first to reuse its name).
+# A site's point, depth, frequency and date never change once it is added,
+# so a name always means the same run; only the name can be changed. For a
+# new point or date, add a new site (rename the old one first to reuse its
+# name).
 
 
 def _point(p: dict) -> tuple[float, float]:
@@ -544,21 +552,21 @@ def _point(p: dict) -> tuple[float, float]:
 
 def preset_run_ids() -> set[str]:
     """The run id of each preset site's own run (its point, depth and
-    frequency on DEFAULT_DATE). These are kept until the site is deleted,
+    frequency on its date). These are kept until the site is deleted,
     and the runner's clean-up skips the same ids."""
-    return {run_id(dict(lat=_point(p)[0], lon=_point(p)[1], date=DEFAULT_DATE,
+    return {run_id(dict(lat=_point(p)[0], lon=_point(p)[1], date=date.fromisoformat(p["date"]),
                         src_depth=int(p["src_depth"]), src_freq=int(p["src_freq"])))
             for p in preset_sites()}
 
 
 def _preset_scenario(p: dict) -> dict:
-    """The site's own run, shown in the Preset sites section: on DEFAULT_DATE."""
-    return dict(name=p["name"], lat=p["lat"], lon=p["lon"], date=DEFAULT_DATE.isoformat(),
+    """The site's own run, shown in the Preset sites section: on its date."""
+    return dict(name=p["name"], lat=p["lat"], lon=p["lon"], date=p["date"],
                 src_depth=p["src_depth"], src_freq=p["src_freq"])
 
 
 def list_presets() -> list[dict]:
-    """The preset sites in order, each with its DEFAULT_DATE run's state
+    """The preset sites in order, each with its own run's state
     (run_status: ready, running, queued, failed or none) and error."""
     out = []
     for p in preset_sites():
@@ -592,10 +600,11 @@ def _find(sites: list[dict], name: str) -> int:
     raise LookupError(f"There is no site called {name}.")
 
 
-def add_preset(name: str, lat, lon, src_depth, src_freq) -> None:
+def add_preset(name: str, lat, lon, src_depth, src_freq, day) -> None:
     """Add a site at the end of the list; ValueError with a message for
-    the admin if its values can't be run or clash with another site."""
-    s = normalize(dict(lat=lat, lon=lon, date=DEFAULT_DATE.isoformat(), src_depth=src_depth, src_freq=src_freq))
+    the admin if its values can't be run or clash with another site.
+    day: its run's date, YYYY-MM-DD (within DATE_RANGE)."""
+    s = normalize(dict(lat=lat, lon=lon, date=day, src_depth=src_depth, src_freq=src_freq))
     # The model's own checks, so a site is never one that can't run.
     try:
         water = seafloor_depth(s["lat"], s["lon"])
@@ -611,7 +620,7 @@ def add_preset(name: str, lat, lon, src_depth, src_freq) -> None:
         raise ValueError(f"Source is at or below the seafloor here ({water:.0f} m).")
     with _editing_presets() as sites:
         site = dict(name=_clean_name(name, sites), lat=s["lat"], lon=s["lon"],
-                    src_depth=s["src_depth"], src_freq=s["src_freq"])
+                    src_depth=s["src_depth"], src_freq=s["src_freq"], date=s["date"].isoformat())
         for p in sites:
             if _point(p) == _point(site):
                 raise ValueError(f"{p['name']} is already at this point.")
@@ -635,7 +644,7 @@ def move_preset_first(name: str) -> None:
 
 
 def run_preset(name: str) -> None:
-    """Start the site's DEFAULT_DATE run (request_run; RuntimeError when
+    """Start the site's own run (request_run; RuntimeError when
     the runner is off or the queue is full)."""
     sites = preset_sites()
     request_run(_preset_scenario(sites[_find(sites, name)]))

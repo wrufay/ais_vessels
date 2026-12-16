@@ -1094,8 +1094,8 @@ def delete_model_runs(req: ModelRunDeleteRequest, x_inbox_password: str | None =
 
 
 # --- PRESET SITES (Admin page, Model runs tab) ---
-# The Scenario tab's Site list. A site's point, depth and frequency never
-# change; only its name (see analysis/sound_model.py). Each change answers
+# The Scenario tab's Site list. A site's point, depth, frequency and date
+# never change; only its name (see analysis/sound_model.py). Each change answers
 # with the whole list, as GET does.
 
 PresetName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
@@ -1107,6 +1107,8 @@ class PresetSiteAddRequest(BaseModel):
     lon: float
     src_depth: float
     src_freq: float
+    # the day of its model run, YYYY-MM-DD; none = the Scenario tab's default day
+    date: str | None = None
     run: bool = False
 
 
@@ -1144,7 +1146,8 @@ def get_preset_sites(x_inbox_password: str | None = Header(None)):
 @app.post("/api/preset-sites")
 def post_preset_site(req: PresetSiteAddRequest, x_inbox_password: str | None = Header(None)):
     check_inbox_password(x_inbox_password)
-    _preset_site_change(lambda: add_preset_site(req.name, req.lat, req.lon, req.src_depth, req.src_freq))
+    _preset_site_change(lambda: add_preset_site(req.name, req.lat, req.lon, req.src_depth, req.src_freq,
+                                                 req.date or list_scenario_options()["default_date"]))
     run_error = None
     if req.run:
         sites = list_preset_sites()
@@ -1155,7 +1158,7 @@ def post_preset_site(req: PresetSiteAddRequest, x_inbox_password: str | None = H
     return {"sites": list_preset_sites(), "run_error": run_error}
 
 
-# renames a site; its point, depth and frequency stay as they are
+# renames a site; its point, depth, frequency and date stay as they are
 @app.post("/api/preset-sites/rename")
 def post_preset_site_rename(req: PresetSiteRenameRequest, x_inbox_password: str | None = Header(None)):
     check_inbox_password(x_inbox_password)

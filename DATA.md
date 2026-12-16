@@ -107,7 +107,8 @@ zoom 11-12 basemap tiles (`pipeline/make_bathymetry_tiles.py`).
   (about 40-110 MB each; full runs on `/tank`). Ocean data exists only for
   **January 2022**, so only those days can be picked.
 - **Preset sites** (Scenario tab's Site list): `/home/shared/soundModelRuns/presets.json`,
-  edited on the Admin page.
+  edited on the Admin page. Each has a name, point, source depth, frequency
+  and the date of its model run.
 
 ## Data in the frontend code
 

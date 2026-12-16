@@ -83,7 +83,7 @@ function AdminPage() {
     <div className="w-full h-screen flex flex-col bg-slate-50">
       <header className="bg-white border-b border-slate-200">
         {/* as wide as the tab below it */}
-        <div className={`${tab === "disclaimer" ? "max-w-6xl" : tab === "model-runs" ? "max-w-5xl" : "max-w-4xl"} mx-auto px-4`}>
+        <div className={`${tab === "disclaimer" || tab === "model-runs" ? "max-w-6xl" : "max-w-4xl"} mx-auto px-4`}>
           <div className="flex items-center justify-between py-3">
             <span className="text-lg font-semibold text-slate-700">Admin</span>
             <button
